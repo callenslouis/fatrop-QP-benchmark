@@ -1,0 +1,100 @@
+import random
+import numpy as np
+import yaml
+import os
+
+class DimensionSampler():
+    def __init__(self):
+        self.reset()
+        
+        # load config file
+        config_path = os.path.join(os.path.dirname(__file__), 'dimension_config.yaml')
+        with open(config_path) as f:
+            self.config = yaml.safe_load(f)
+            
+    def reset(self):
+        # problem dimensions
+        self.N = 0
+        self.nx = np.array([])
+        self.nu = np.array([])
+        self.ng_eq = np.array([])
+        self.ng_ineq = np.array([])
+        
+        # inequality constraint bounds
+        self.lb = []
+        self.ub = []
+        
+        # linear stage-wise constraint coefficients
+        self.dynamics_matrix = []
+        self.eq_constr_matrix = []
+        self.ineq_constr_matrix = []
+        
+        # quadratic stage-wise cost
+        self.quadratic_cost = []
+        self.linear_cost = []
+    
+    def sample(self):
+        self.reset()
+        self.sample_sizes()
+        self.sample_matrices()
+           
+    def sample_sizes(self):
+        self.N = random.randint(self.config['lower_bounds']['N'], self.config['upper_bounds']['N'])
+        self.nx = np.random.randint([self.config['lower_bounds']['nx']]*(self.N+1), 
+                               [self.config['upper_bounds']['nx']]*(self.N+1))
+        self.nu = np.random.randint([self.config['lower_bounds']['nu']]*(self.N+1), 
+                               [self.config['upper_bounds']['nu']]*(self.N+1))
+        self.nu[self.N] = 0
+        
+        max_ng_eq = np.minimum(np.array([self.config['upper_bounds']['ng_eq']]*(self.N+1)),
+                                self.nx + self.nu)
+        self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']]*(self.N+1), 
+                                        max_ng_eq+1)
+        self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
+                                    [self.config['upper_bounds']['ng_ineq']]*(self.N+1))
+    
+    def sample_matrices(self):
+        for k in range(self.N+1):           
+            # constraints
+            if k < self.N:
+                self.dynamics_matrix.append(
+                    self.get_random_matrix(self.nx[k+1], 
+                                           self.nx[k]+self.nu[k]))
+            self.eq_constr_matrix.append(
+                self.get_random_matrix(self.ng_eq[k], 
+                                       self.nx[k]+self.nu[k]))
+            self.ineq_constr_matrix.append(
+                self.get_random_matrix(self.ng_ineq[k], self.nx[k]+self.nu[k]))
+            self.lb.append(
+                self.get_random_matrix(self.ng_ineq[k], 1,
+                                       min_val=self.config['lower_bounds']['lb'],
+                                       max_val=self.config['upper_bounds']['lb']))
+            self.ub.append(
+                self.get_random_matrix(self.ng_ineq[k], 1,
+                                       min_val=self.config['lower_bounds']['ub'],
+                                       max_val=self.config['upper_bounds']['ub']))
+                
+            # objective terms
+            self.quadratic_cost.append(
+                self.get_random_matrix(self.nx[k]+self.nu[k], 
+                                       self.nx[k]+self.nu[k],
+                                       pos_def=True))
+            self.linear_cost.append(
+                self.get_random_matrix(1, self.nx[k]+self.nu[k]))
+            
+    def get_random_matrix(self, m, n, **kwargs):
+        min_val = kwargs.get('min_val', -1)
+        max_val = kwargs.get('max_val', 1)
+        positive_definite = kwargs.get('pos_def', False)
+        
+        
+        result = min_val + (max_val - min_val)*np.random.random((m, n))
+        
+        if positive_definite:
+            assert m == n
+            result = result.T @ result
+            
+            eigen_values, eigen_vectors = np.linalg.eig(result)
+            assert min(eigen_values) > 0
+        
+        return result
