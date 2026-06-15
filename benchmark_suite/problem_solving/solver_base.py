@@ -1,0 +1,101 @@
+from casadi import *
+
+class SolverBase:
+    def __init__(self, name, solver_opts={}):
+        self.name = name
+        self.opts_casadi = {
+            'structure_detection':'auto',
+            'expand':True,
+            'debug':False,
+            'detect_simple_bounds':True
+        }
+        self.solver_opts = solver_opts
+        # if "print_level" not in self.solver_opts:
+        #     self.solver_opts['print_level'] = 0
+        
+        self.nb_iter = -1
+        self.t_total = -1
+        self.t_func_eval = -1
+        self.return_status = None
+        self.x_sol = []
+        
+    def solve(self, opti_generator):
+        raise NotImplementedError("This function must be implemented by a specific solver class")
+    
+class OptiSolver(SolverBase):
+    def __init__(self, name, solver_opts={}):
+        super().__init__(name, solver_opts)
+                
+    def solve(self, opti_generator):
+        assert opti_generator.generated
+        opti_generator.opti.solver(self.name, self.opts_casadi, self.solver_opts)
+        try:
+            sol = opti_generator.opti.solve()
+        except Exception as e:
+            print(f"Solver {self.name}: FAILED (error: {e})")
+            return        
+        stats = sol.stats()
+        self.nb_iter = stats['iter_count']
+        self.t_total = stats['t_wall_total']
+        self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
+        self.return_status = stats['unified_return_status']
+        self.x_sol = sol.value(opti_generator.opti.x)
+        
+class QpsolSolver(SolverBase):
+    def __init__(self, name, solver_opts={}):
+        super().__init__(name, solver_opts)
+    
+    def solve(self, opti_generator):
+        assert opti_generator.generated
+        qp = {
+            'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
+        }
+        opts = {'expand':True}
+        opts[self.name] = self.solver_opts
+        S = qpsol(self.name, self.name, qp, opts)
+        try:
+            r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
+        except Exception as e:
+            print(f"Solver {self.name}: FAILED (error: {e})")
+            return
+        x_sol = r['x'].full().flatten()
+
+        stats = S.stats()
+        print(stats.keys())
+        self.nb_iter = stats['iter_count']
+        try:
+            self.t_total = stats['t_wall_preprocessing'] + stats['t_wall_solver'] + stats['t_wall_postprocessing']
+        except:
+            self.t_total = -1
+        self.t_func_eval = -1
+        self.return_status = stats['unified_return_status']
+        self.x_sol = x_sol
+        
+    
+# class FatropSolver(OptiSolver):
+#     def __init__(self):
+#         super().__init__("fatrop")
+        
+# class FatropQPSolver(OptiSolver):
+#     def __init__(self):
+#         super().__init__("fatrop", {'qp':True})
+        
+# class QPoasesSolver(QpsolSolver):
+#     def __init__(self):
+#         super().__init__("qpoases")
+        
+# class OSQPSolver(QpsolSolver):
+#     def __init__(self):
+#         super().__init__("osqp")
+        
+# class DAQPSolver(QpsolSolver):
+#     def __init__(self):
+#         super().__init__("daqp")
+        
+# class HPIPMSolver(QpsolSolver):
+#     def __init__(self):
+#         super().__init__("hpipm")
+    
+# class ClarabelSolver(QpsolSolver):
+#     def __init__(self):
+#         super().__init__("clarabel")

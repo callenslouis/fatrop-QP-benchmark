@@ -27,16 +27,22 @@ class DimensionSampler():
         # linear stage-wise constraint coefficients
         self.dynamics_matrix = []
         self.eq_constr_matrix = []
+        self.eq_constr_vec = []
         self.ineq_constr_matrix = []
         
         # quadratic stage-wise cost
         self.quadratic_cost = []
         self.linear_cost = []
+        
+        # feasible trajectory
+        self.x = []
+        self.u = []
     
     def sample(self):
         self.reset()
         self.sample_sizes()
-        self.sample_matrices()
+        # self.sample_matrices()
+        self.sample_feasible_matrices()
            
     def sample_sizes(self):
         self.N = random.randint(self.config['lower_bounds']['N'], self.config['upper_bounds']['N'])
@@ -82,6 +88,50 @@ class DimensionSampler():
             self.linear_cost.append(
                 self.get_random_matrix(1, self.nx[k]+self.nu[k]))
             
+    def sample_feasible_matrices(self):
+        # sample initial state and controls
+        self.x.append(self.get_random_vector(self.nx[0]))
+        
+        for k in range(self.N+1):
+            self.u.append(self.get_random_vector(self.nu[k]))
+            xu = np.vstack([self.x[k], self.u[k]])
+            
+            # dynamics 
+            if k < self.N:
+                self.dynamics_matrix.append(
+                    self.get_random_matrix(self.nx[k+1], 
+                                           self.nx[k]+self.nu[k]))
+                self.x.append(self.dynamics_matrix[k] @ xu)
+                       
+            # equality constraints
+            self.eq_constr_matrix.append(
+                self.get_random_matrix(self.ng_eq[k], 
+                                       self.nx[k]+self.nu[k]))
+            self.eq_constr_vec.append(self.eq_constr_matrix[k] @ xu)
+            
+            # inequality constraints
+            self.ineq_constr_matrix.append(
+                self.get_random_matrix(self.ng_ineq[k], self.nx[k]+self.nu[k]))
+            g_ineq_val = self.ineq_constr_matrix[k] @ xu
+            self.lb.append(g_ineq_val +
+                self.get_random_matrix(self.ng_ineq[k], 1,
+                                       min_val=self.config['lower_bounds']['lb'],
+                                       max_val=self.config['upper_bounds']['lb']))
+            self.ub.append(g_ineq_val + 
+                self.get_random_matrix(self.ng_ineq[k], 1,
+                                       min_val=self.config['lower_bounds']['ub'],
+                                       max_val=self.config['upper_bounds']['ub']))
+                
+            # objective terms
+            self.quadratic_cost.append(
+                self.get_random_matrix(self.nx[k]+self.nu[k], 
+                                       self.nx[k]+self.nu[k],
+                                       pos_def=True)
+                + 1e4*np.eye(self.nx[k] + self.nu[k], self.nx[k] + self.nu[k]))
+            self.linear_cost.append(
+                self.get_random_matrix(1, self.nx[k]+self.nu[k]))
+        
+            
     def get_random_matrix(self, m, n, **kwargs):
         min_val = kwargs.get('min_val', -1)
         max_val = kwargs.get('max_val', 1)
@@ -98,3 +148,6 @@ class DimensionSampler():
             assert min(eigen_values) > 0
         
         return result
+    
+    def get_random_vector(self, m, **kwargs):
+        return self.get_random_matrix(m, 1, *kwargs)

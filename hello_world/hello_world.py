@@ -8,7 +8,7 @@ opti.minimize((x-2)**2+x)
 opti.subject_to(x > 3)
 
 print("\n\nSolving general OCP")
-fatrop_opts = {'qp':False}
+fatrop_opts = {'qp':False, 'print_level':0}
 opti.solver('fatrop', {}, fatrop_opts)
 sol = opti.solve()
 print(f"Optimal value found: x = {sol.value(x)}")

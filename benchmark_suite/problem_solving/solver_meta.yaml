@@ -1,0 +1,14 @@
+casadi_interface_type:
+  default: 'qpsol'
+  fatrop: 'opti'
+  fatrop-qp: 'opti'
+
+casadi_plugin_name:
+  fatrop-qp: 'fatrop'
+  hpipm-fast: 'hpipm'
+  hpipm-robust: 'hpipm'
+
+solver_opts:
+  fatrop-qp: {'qp':True}
+  hpipm-fast: {'mode':'speed'}
+  hpipm-robust: {'mode':'robust'}

@@ -1,5 +1,5 @@
 lower_bounds:
-  N: 1
+  N: 5
   nx: 1
   nu: 0
   ng_eq: 0
@@ -8,11 +8,11 @@ lower_bounds:
   ub: 1
 
 upper_bounds:
-  N: 100
-  nx: 20
-  nu: 20
-  ng_eq: 10
-  ng_ineq: 10
+  N: 50
+  nx: 10
+  nu: 10
+  ng_eq: 5
+  ng_ineq: 1
   lb: -1
   ub: 10
 
