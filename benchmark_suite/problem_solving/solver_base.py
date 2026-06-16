@@ -1,4 +1,5 @@
 from casadi import *
+from acados_template import *
 
 class SolverBase:
     def __init__(self, name, solver_opts={}):
@@ -51,7 +52,8 @@ class QpsolSolver(SolverBase):
             'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
         }
         opts = {'expand':True}
-        opts[self.name] = self.solver_opts
+        if len(self.solver_opts) > 0:
+            opts[self.name] = self.solver_opts
         S = qpsol(self.name, self.name, qp, opts)
         try:
             r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
@@ -61,7 +63,6 @@ class QpsolSolver(SolverBase):
         x_sol = r['x'].full().flatten()
 
         stats = S.stats()
-        print(stats.keys())
         self.nb_iter = stats['iter_count']
         try:
             self.t_total = stats['t_wall_preprocessing'] + stats['t_wall_solver'] + stats['t_wall_postprocessing']
@@ -71,6 +72,71 @@ class QpsolSolver(SolverBase):
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
         
+class NlpsolSolver(SolverBase):
+    def __init__(self, name, solver_opts={}):
+        super().__init__(name, solver_opts)
+        
+    def solve(self, opti_generator):
+        assert opti_generator.generated
+        qp = {
+            'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
+        }
+        opts = {'expand':True}
+        if len(self.solver_opts) > 0:
+            opts[self.name] = self.solver_opts
+        S = nlpsol(self.name, self.name, qp, opts)
+        try:
+            r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
+        except Exception as e:
+            print(f"Solver {self.name}: FAILED (error: {e})")
+            return
+        x_sol = r['x'].full().flatten()
+
+        stats = S.stats()
+        self.nb_iter = stats['iter_count']
+        try:
+            self.t_total = stats['t_wall_preprocessing'] + stats['t_wall_solver'] + stats['t_wall_postprocessing']
+        except:
+            self.t_total = -1
+        self.t_func_eval = -1
+        self.return_status = stats['unified_return_status']
+        self.x_sol = x_sol
+        
+class AcadosSolver(SolverBase):
+    def __init__(self, name, solver_opts={}, condensing='partial'):
+        super().__init__(name, solver_opts)
+        self.condensing = condensing
+        assert self.condensing in ['none', 'partial', 'full']
+        assert 'hpipm' in name
+        
+    def solve(self, opti_generator):
+        assert opti_generator.generated
+        
+        solver_opts = AcadosOcpQpOptions()
+
+        # set hpipm mode
+        match self.solver_opts.get('mode', 'balance'):
+            case 'speed':
+                solver_opts.hpipm_mode = 'SPEED'
+            case 'robust':
+                solver_opts.hpipm_mode = 'ROBUST'
+            case 'balance':
+                solver_opts.hpipm_mode = 'BALANCE'
+            
+        # set condending mode
+        match self.condensing:
+            case 'partial':
+                solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
+            case 'full':
+                solver_opts.qp_solver = 'FULL_CONDENSING_HPIPM'
+            
+        solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
+        try:
+            print(f"Solving {self.name}")
+            solver.solve()
+            print(f"Done!")
+        except:
+            print(f"Acados Solver failed!")
     
 # class FatropSolver(OptiSolver):
 #     def __init__(self):

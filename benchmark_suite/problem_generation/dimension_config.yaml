@@ -1,3 +1,5 @@
+fixed_size: True
+
 lower_bounds:
   N: 5
   nx: 1

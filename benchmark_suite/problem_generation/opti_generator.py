@@ -1,15 +1,30 @@
 from .dimension_sampler import DimensionSampler
 from casadi import *
+from acados_template import *
+import json
+import zstandard as zstd
+
+def decompress(zstd_path) -> None:
+    """
+    Decompress a zstd compressed json file.
+
+    Args:
+        zstd_path: Path to the zstd compressed json file.
+    """
+    dctx = zstd.ZstdDecompressor()
+    with open(zstd_path, 'rb') as f:
+        decompressed_data = dctx.decompress(f.read())
+        json_data = json.loads(decompressed_data.decode('utf-8'))
+    return json_data
 
 class OptiGenerator():
     def __init__(self):
         self.sampler = DimensionSampler()
         self.generated = False
+        self.sampler.sample()
     
     def generate(self):
-        self.sampler.sample()
         N = self.sampler.N
-        
         self.opti = Opti()
         
         # define variables
@@ -74,3 +89,136 @@ class OptiGenerator():
         
         self.generated = True
         
+    # def generate_acados(self):
+    #     data = {}
+    #     nx = self.sampler.nx[0]
+    #     nu = self.sampler.nu[0]
+    #     data['A'] = self.sampler.dynamics_matrix[0][:nx,:nx]
+    #     data['B'] = self.sampler.dynamics_matrix[0][:nx,:nx]
+    #     data['Q'] = self.sampler.quadratic_cost[0][:nx,:nx]
+    #     data['R'] = self.sampler.quadratic_cost[0][nx:nx+nu,nx:nx+nu]
+    #     data['N'] = self.sampler.N
+        
+    #     qp = AcadosOcpQp.from_json(json_data=data)
+    #     solver_options = AcadosOcpQpOptions()
+    #     solver_options.cond_N = min(self.sampler.N, max(0, int(self.sampler.N/2)))
+    #     solver_options.N_horizon = self.sampler.N
+    #     # solver_options.qp_solver = "PARTIAL_CONDENSING_HPIPM"
+    #     print(qp.N)
+    #     print(self.sampler.N)
+    #     print(data['N'])
+
+    #     self.acados_solver = AcadosOcpQpSolver(qp, solver_options)
+        
+    # def test_solve_acados(self):
+    #     stats = self.acados_solver.solve()        
+
+    def generate_acados(self):
+        """
+        Generate an OCP QP using acados_template.
+        
+        This creates a structured discrete-time QP with stage-wise varying costs,
+        dynamics, and constraints that can be solved by HPIPM.
+        """
+        N = self.sampler.N
+        assert self.sampler.fixed_size
+
+        # Create QP problem structure
+        qp = AcadosOcpQp(N)
+        
+        # Set dynamics matrices for each stage
+        for k in range(N):
+            nx_k = int(self.sampler.nx[k])
+            nx_k1 = int(self.sampler.nx[k+1])
+            nu_k = int(self.sampler.nu[k])
+            
+            # Extract A and B with correct dimensions
+            A_k = self.sampler.dynamics_matrix[k][:nx_k1, :nx_k]
+            B_k = self.sampler.dynamics_matrix[k][:nx_k1, nx_k:nx_k+nu_k]
+            
+            qp.A[k] = A_k
+            qp.B[k] = B_k
+            # Set affine dynamics term to zero (purely linear dynamics)
+            qp.b[k] = np.zeros(nx_k1)
+        
+        # Set cost matrices for each stage
+        for k in range(N):
+            nx_k = int(self.sampler.nx[k])
+            nu_k = int(self.sampler.nu[k])
+            
+            # Extract quadratic and linear cost for the full state-control vector
+            Q_k = self.sampler.quadratic_cost[k][:nx_k, :nx_k]
+            q_k = self.sampler.linear_cost[k].flatten()[:nx_k]
+            R_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, nx_k:nx_k+nu_k]
+            r_k = self.sampler.linear_cost[k].flatten()[nx_k:nx_k+nu_k]
+            S_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, :nx_k]
+            
+            qp.Q[k] = Q_k
+            qp.q[k] = q_k
+            qp.R[k] = R_k
+            qp.r[k] = r_k
+            qp.S[k] = S_k
+        
+        # Terminal cost (only on state)
+        nx_N = int(self.sampler.nx[N])
+        Q_N = self.sampler.quadratic_cost[N][:nx_N, :nx_N]
+        q_N = self.sampler.linear_cost[N].flatten()[:nx_N]
+        qp.Q_terminal = Q_N
+        qp.q_terminal = q_N
+        
+        # Set initial state
+        qp.x0 = self.sampler.x[0].flatten()
+        
+        self.ocp_acados = qp
+        self.generated = True
+        
+        return
+    
+    def test_solve_acados(self):
+        """
+        Solve the acados OCP QP problem and return solution statistics.
+        
+        Returns:
+            Dictionary containing:
+            - status: Solver status (0 = success)
+            - iterations: Number of solver iterations
+            - cost: Optimal cost value
+            - x_opt: State trajectory
+            - u_opt: Control trajectory
+            - time_tot: Total solve time
+        """
+        assert self.generated, "OCP not generated. Call generate_acados() first."
+        
+        # Create solver options
+        solver_opts = AcadosOcpQpOptions()
+        solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
+        
+        # Create and solve with QP solver
+        solver = AcadosOcpQpSolver(self.ocp_acados, solver_opts)
+        status = solver.solve()        
+        print(f"Called solve: status = {status}")
+        # return stats
+    
+    def small_test(self):
+        # problem_path = "ocp_qp_benchmark/ocp_qp_dataset_collection/random_qp/prob_0/prob_0.json.zst"
+        problem_path = "ocp_qp_dataset_collection/random_qp/prob_0/prob_0.json.zst"
+        qp_solver_name = "PARTIAL_CONDENSING_HPIPM"
+
+        # read json data
+        if problem_path.endswith(".json.zst"):
+            data = decompress(problem_path)
+        elif problem_path.endswith(".json"):
+            with open(problem_path, 'r') as f:
+                data = json.load(f)
+        else:
+            raise ValueError(f"Unsupported file format for problem data: {problem_path}")
+
+        print(f"Loading json data:\n{data.keys()}")
+        qp = AcadosOcpQp.from_json(json_data=data)
+        solver_options = AcadosOcpQpOptions()
+        solver_options.qp_solver = qp_solver_name
+
+        solver = AcadosOcpQpSolver(qp, solver_options)
+        stats = solver.solve()
+        iter = solver.get_stats("iter")
+        print(f"{qp_solver_name} solved in {iter} iterations with status {stats}")

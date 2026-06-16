@@ -138,35 +138,12 @@ RUN cmake ..  \
     -DWITH_SLEQP=OFF \
     -DWITH_DAQP=ON \
     -DWITH_BUILD_DAQP=ON \
-    -DWITH_IPOPT=ON \
-    -DWITH_BUILD_IPOPT=ON \
+    -DWITH_IPOPT=OFF \
+    -DWITH_BUILD_IPOPT=OFF \
+    -DWITH_BUILD_MUMPS=OFF \
+    -DWITH_BUILD_METIS=OFF \
     -DCMAKE_PREFIX_PATH=/usr/local/cmake \
     -DCMAKE_BUILD_TYPE=Release
-# RUN cmake ..  \
-#     -DWITH_PYTHON=ON \
-#     -DWITH_PYTHON3=ON \
-#     -DWITH_FATROP=ON \
-#     -DWITH_BUILD_FATROP=OFF \
-#     -DHPIPM_FIND_BLASFEO=ON \
-#     -DWITH_BUILD_REQUIRED=OFF \
-#     -DWITH_QPOASES=ON \
-#     -DWITH_BUILD_QPOASES=OFF \
-#     -DWITH_LAPACK=ON \
-#     -DWITH_BUILD_EIGEN3=ON \
-#     -DWITH_BUILD_SIMDE=ON \
-#     -DWITH_HPIPM=ON \
-#     -DWITH_BUILD_HPIPM=OFF \
-#     -DWITH_OSQP=ON \
-#     -DWITH_BUILD_OSQP=ON \
-#     -DWITH_CLARABEL=OFF \
-#     -DWITH_PROXQP=ON \
-#     -DWITH_BUILD_PROXQP=ON \
-#     -DWITH_PIQP=ON \
-#     -DWITH_SLEQP=OFF \
-#     -DWITH_DAQP=ON \
-#     -DWITH_BUILD_DAQP=ON \
-#     -DCMAKE_PREFIX_PATH=/usr/local/cmake \
-#     -DCMAKE_BUILD_TYPE=Release
 
 # Install
 RUN make -j$(nproc)
@@ -182,9 +159,34 @@ RUN cp /casadi/build/external_projects/lib/libclarabel_c.so* /usr/local/lib/ 2>/
 RUN apt-get update && apt-get install -y patchelf && rm -rf /var/lib/apt/lists/*
 RUN patchelf --replace-needed ../../../external_projects/lib/libclarabel_c.so libclarabel_c.so /usr/local/lib/libcasadi_conic_clarabel.so.3.7
 
+
+### Get ACADOS ###
+WORKDIR /solvers
+RUN git clone https://github.com/acados/acados.git
+WORKDIR /solvers/acados
+RUN git submodule update --init --recursive
+
+RUN mkdir build
+WORKDIR /solvers/acados/build
+
+RUN cmake .. \
+    -DACADOS_WITH_HPIPM=ON \
+    -DACADOS_WITH_QPOASES=OFF \
+    -DACADOS_PYTHON=ON \
+    -DCMAKE_BUILD_TYPE=Release
+
+RUN make -j$(nproc)
+RUN make install
+
+WORKDIR /solvers/acados/interfaces/acados_template
+RUN pip install -e .
+RUN pip uninstall casadi
+
+ENV PYTHONPATH=/solvers/acados/interfaces/acados_template:$PYTHONPATH
+ENV ACADOS_SOURCE_DIR=/solvers/acados
+ENV LD_LIBRARY_PATH=/solvers/acados/lib:$LD_LIBRARY_PATH
+
 # Some useful python packages
 WORKDIR /
 RUN pip install matplotlib numpy scipy pyyaml pandas
 
-# # Fix qpOASES capitals
-# RUN ln -s /usr/local/lib/libcasadi_conic_qpoases.so /usr/local/lib/libcasadi_conic_qpOASES.so

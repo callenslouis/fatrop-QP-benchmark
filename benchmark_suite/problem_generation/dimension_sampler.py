@@ -12,6 +12,8 @@ class DimensionSampler():
         with open(config_path) as f:
             self.config = yaml.safe_load(f)
             
+        self.fixed_size = self.config['fixed_size']
+            
     def reset(self):
         # problem dimensions
         self.N = 0
@@ -46,21 +48,36 @@ class DimensionSampler():
            
     def sample_sizes(self):
         self.N = random.randint(self.config['lower_bounds']['N'], self.config['upper_bounds']['N'])
-        self.nx = np.random.randint([self.config['lower_bounds']['nx']]*(self.N+1), 
-                               [self.config['upper_bounds']['nx']]*(self.N+1))
-        self.nu = np.random.randint([self.config['lower_bounds']['nu']]*(self.N+1), 
-                               [self.config['upper_bounds']['nu']]*(self.N+1))
-        self.nu[self.N] = 0
-        
-        max_ng_eq = np.minimum(np.array([self.config['upper_bounds']['ng_eq']]*(self.N+1)),
-                                self.nx + self.nu)
-        self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']]*(self.N+1), 
-                                        max_ng_eq+1)
-        self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
-                                    [self.config['upper_bounds']['ng_ineq']]*(self.N+1))
+        if self.fixed_size:
+            self.nx = np.random.randint([self.config['lower_bounds']['nx']], 
+                                [self.config['upper_bounds']['nx']])*np.ones(self.N+1, dtype=np.int64)
+            self.nu = np.random.randint([self.config['lower_bounds']['nu']], 
+                                [self.config['upper_bounds']['nu']])*np.ones(self.N+1, dtype=np.int64)
+            self.nu[self.N] = 0
+            
+            max_ng_eq = min(self.config['upper_bounds']['ng_eq'], self.nx[0] + self.nu[0])
+            self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']], 
+                                           max_ng_eq+1)*np.ones(self.N+1, dtype=np.int64)
+            self.ng_eq[self.N] = np.random.randint([self.config['lower_bounds']['ng_eq']], self.nx[self.N])
+            
+            self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']], 
+                                        [self.config['upper_bounds']['ng_ineq']])*np.ones(self.N+1, dtype=np.int64)
+        else:
+            self.nx = np.random.randint([self.config['lower_bounds']['nx']]*(self.N+1), 
+                                [self.config['upper_bounds']['nx']]*(self.N+1))
+            self.nu = np.random.randint([self.config['lower_bounds']['nu']]*(self.N+1), 
+                                [self.config['upper_bounds']['nu']]*(self.N+1))
+            self.nu[self.N] = 0
+            
+            max_ng_eq = np.minimum(np.array([self.config['upper_bounds']['ng_eq']]*(self.N+1)),
+                                    self.nx + self.nu)
+            self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']]*(self.N+1), 
+                                            max_ng_eq+1)
+            self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
+                                        [self.config['upper_bounds']['ng_ineq']]*(self.N+1))
     
     def sample_matrices(self):
-        for k in range(self.N+1):           
+        for k in range(self.N+1 if not self.fixed_size else 1):
             # constraints
             if k < self.N:
                 self.dynamics_matrix.append(
@@ -87,6 +104,30 @@ class DimensionSampler():
                                        pos_def=True))
             self.linear_cost.append(
                 self.get_random_matrix(1, self.nx[k]+self.nu[k]))
+            
+        if self.fixed_size:
+            for k in range(1, self.N+1):
+                # constraints
+                if k < self.N:
+                    self.dynamics_matrix.append(self.dynamics_matrix[0])
+                self.eq_constr_matrix.append(self.eq_constr_matrix[0])
+                self.ineq_constr_matrix.append(self.ineq_constr_matrix[0])
+                self.lb.append(
+                    self.get_random_matrix(self.ng_ineq[k], 1,
+                                        min_val=self.config['lower_bounds']['lb'],
+                                        max_val=self.config['upper_bounds']['lb']))
+                self.ub.append(
+                    self.get_random_matrix(self.ng_ineq[k], 1,
+                                        min_val=self.config['lower_bounds']['ub'],
+                                        max_val=self.config['upper_bounds']['ub']))
+                    
+                # objective terms
+                self.quadratic_cost.append(
+                    self.get_random_matrix(self.nx[k]+self.nu[k], 
+                                        self.nx[k]+self.nu[k],
+                                        pos_def=True))
+                self.linear_cost.append(
+                    self.get_random_matrix(1, self.nx[k]+self.nu[k]))
             
     def sample_feasible_matrices(self):
         # sample initial state and controls

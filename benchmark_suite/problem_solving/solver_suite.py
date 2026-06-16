@@ -18,9 +18,14 @@ class SolverSuite:
         for name in solvers:
             plugin_name = self.solver_meta['casadi_plugin_name'].get(name, name)
             solver_opts = self.solver_meta['solver_opts'].get(name, {})
+            interface_type = self.solver_meta['casadi_interface_type'].get(name, default_interface_type)
             
-            if self.solver_meta['casadi_interface_type'].get(name, default_interface_type) == 'qpsol':
+            if interface_type == 'qpsol':
                 self.solvers[name] = QpsolSolver(plugin_name, solver_opts)
+            elif interface_type == 'nlpsol':
+                self.solvers[name] = NlpsolSolver(plugin_name, solver_opts)
+            elif interface_type == 'acados':
+                self.solvers[name] = AcadosSolver(plugin_name, solver_opts)
             else:
                 self.solvers[name] = OptiSolver(plugin_name, solver_opts)
                     
@@ -39,4 +44,5 @@ class SolverSuite:
         }
         
         df = pd.DataFrame(data)
+        print(f"\n\n")
         print(df)
