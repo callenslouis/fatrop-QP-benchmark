@@ -1,5 +1,6 @@
+import numpy as np
 from casadi import *
-from acados_template import *
+from acados_template import AcadosOcpQpOptions, AcadosOcpQpSolver
 
 class SolverBase:
     def __init__(self, name, solver_opts={}):
@@ -54,7 +55,11 @@ class QpsolSolver(SolverBase):
         opts = {'expand':True}
         if len(self.solver_opts) > 0:
             opts[self.name] = self.solver_opts
+        print(f"creating qpsol solver object")
+        print(self.name)
+        opts = {}
         S = qpsol(self.name, self.name, qp, opts)
+        print(S)
         try:
             r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
         except Exception as e:
@@ -123,20 +128,33 @@ class AcadosSolver(SolverBase):
             case 'balance':
                 solver_opts.hpipm_mode = 'BALANCE'
             
-        # set condending mode
+        # set condensing mode
         match self.condensing:
             case 'partial':
                 solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
             case 'full':
                 solver_opts.qp_solver = 'FULL_CONDENSING_HPIPM'
+            case 'none':
+                solver_opts.qp_solver = 'HPIPM'
             
         solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
         try:
             print(f"Solving {self.name}")
-            solver.solve()
-            print(f"Done!")
-        except:
-            print(f"Acados Solver failed!")
+            status = solver.solve()
+            self.return_status = status
+            self.nb_iter = solver.get_stats("iter")
+            self.t_total = solver.get_stats("time_tot")
+            self.x_sol = solver.get_iterate().x
+        except Exception as e:
+            print(f"Acados Solver failed! (error: {e})")
+            self.return_status = -1
+            self.nb_iter = -1
+            self.t_total = -1
+            self.t_func_eval = -1
+            self.x_sol = None
+            
+        print(self.x_sol)
+
     
 # class FatropSolver(OptiSolver):
 #     def __init__(self):

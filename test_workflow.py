@@ -15,10 +15,14 @@ og.generate_acados()
 # QpsolSolver('proxqp').solve(og)
 
 # suite = SolverSuite(['fatrop', 'fatrop-qp'])
-# suite = SolverSuite(['hpipm-fast'])
-suite = SolverSuite(['fatrop', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 'osqp', 'daqp', 'qrqp', 'hpipm-fast', 'hpipm-robust', 'hpipm-balance'])
+suite = SolverSuite(['hpipm-fast'])
+# suite = SolverSuite(['fatrop', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 
+#                      'osqp', 'daqp', 'qrqp', 
+#                      'hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full', 
+#                      'hpipm-robust-none', 'hpipm-robust-partial', 'hpipm-robust-full', 
+#                      'hpipm-balance-none', 'hpipm-balance-partial', 'hpipm-balance-full'])
 suite.solve(og)
-suite.print_summary()
+# suite.print_summary()
 
 # og.small_test()
 # og.test_solve_acados()

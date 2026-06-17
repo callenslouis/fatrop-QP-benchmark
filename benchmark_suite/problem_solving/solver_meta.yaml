@@ -2,18 +2,45 @@ casadi_interface_type:
   default: 'qpsol'
   fatrop: 'opti'
   fatrop-qp: 'opti'
-  hpipm-fast: 'acados'
-  hpipm-robust: 'acados'
-  hpipm-balance: 'acados'
+  hpipm-fast-none: 'acados'
+  hpipm-fast-partial: 'acados'
+  hpipm-fast-full: 'acados'
+  hpipm-robust-none: 'acados'
+  hpipm-robust-partial: 'acados'
+  hpipm-robust-full: 'acados'
+  hpipm-balance-none: 'acados'
+  hpipm-balance-partial: 'acados'
+  hpipm-balance-full: 'acados'
+  hpipm-fast: 'qpsol'
+  hpipm-robust: 'qpsol'
+  hpipm-balance: 'qpsol'
 
 casadi_plugin_name:
   fatrop-qp: 'fatrop'
+  hpipm-fast-none: 'hpipm'
+  hpipm-fast-partial: 'hpipm'
+  hpipm-fast-full: 'hpipm'
+  hpipm-robust-none: 'hpipm'
+  hpipm-robust-partial: 'hpipm'
+  hpipm-robust-full: 'hpipm'
+  hpipm-balance-none: 'hpipm'
+  hpipm-balance-partial: 'hpipm'
+  hpipm-balance-full: 'hpipm'
   hpipm-fast: 'hpipm'
   hpipm-robust: 'hpipm'
   hpipm-balance: 'hpipm'
 
 solver_opts:
   fatrop-qp: {'qp':True}
+  hpipm-fast-none: {'mode':'speed', 'condensing':'none'}
+  hpipm-fast-partial: {'mode':'speed', 'condensing':'partial'}
+  hpipm-fast-full: {'mode':'speed', 'condensing':'full'}
+  hpipm-robust-none: {'mode':'robust', 'condensing':'none'}
+  hpipm-robust-partial: {'mode':'robust', 'condensing':'partial'}
+  hpipm-robust-full: {'mode':'robust', 'condensing':'full'}
+  hpipm-balance-none: {'mode':'balance', 'condensing':'none'}
+  hpipm-balance-partial: {'mode':'balance', 'condensing':'partial'}
+  hpipm-balance-full: {'mode':'balance', 'condensing':'full'}
   hpipm-fast: {'mode':'speed'}
   hpipm-robust: {'mode':'robust'}
   hpipm-balance: {'mode':'balance'}
