@@ -31,7 +31,8 @@ casadi_plugin_name:
   hpipm-balance: 'hpipm'
 
 solver_opts:
-  fatrop-qp: {'qp':True}
+  fatrop: {'print_level':0, 'print_level':0}
+  fatrop-qp: {'qp':True, 'print_level':0}
   hpipm-fast-none: {'mode':'speed', 'condensing':'none'}
   hpipm-fast-partial: {'mode':'speed', 'condensing':'partial'}
   hpipm-fast-full: {'mode':'speed', 'condensing':'full'}
@@ -44,3 +45,11 @@ solver_opts:
   hpipm-fast: {'mode':'speed'}
   hpipm-robust: {'mode':'robust'}
   hpipm-balance: {'mode':'balance'}
+
+extra_casadi_opts:
+  qpoases: {'printLevel':'none'}
+  fatrop: {'structure_detection':'auto'}
+  fatrop-qp: {'structure_detection':'auto'}
+  hpipm-fast: {'verbose':False}
+  hpipm-balance: {'verbose':False}
+  hpipm-robust: {'verbose':False}

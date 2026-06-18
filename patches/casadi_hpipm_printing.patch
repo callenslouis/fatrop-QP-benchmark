@@ -1,0 +1,13 @@
+diff --git a/casadi/interfaces/hpipm/hpipm_runtime.hpp b/casadi/interfaces/hpipm/hpipm_runtime.hpp
+index 7c8c27432..21b84a730 100644
+--- a/casadi/interfaces/hpipm/hpipm_runtime.hpp
++++ b/casadi/interfaces/hpipm/hpipm_runtime.hpp
+@@ -499,7 +499,7 @@ int casadi_hpipm_solve(casadi_hpipm_data<T1>* d, const double** arg, double** re
+     for (i=0; i<p->N+1; i++)	d_ocp_qp_sol_set_x(i, d->hx[i], &qp_sol);
+ 
+ 
+-    d_ocp_qp_print(&dim, &qp);
++    // d_ocp_qp_print(&dim, &qp);
+     //m->fstats.at("solver").tic();
+ 		// call solver
+ 	  d_ocp_qp_ipm_solve(&qp, &qp_sol, &myarg, &workspace);
