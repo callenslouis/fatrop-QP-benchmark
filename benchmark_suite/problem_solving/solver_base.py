@@ -8,17 +8,19 @@ class SolverBase:
         self.name = name
         self.opts_casadi = {
             'expand':True,
+            'error_on_fail':False
         }
         for n, v in extra_casadi_opts.items():
             self.opts_casadi[n] = v
         self.solver_opts = solver_opts
         
-        self.nb_iter = -1
-        self.t_total = -1
-        self.t_func_eval = -1
+        self.nb_iter = None
+        self.t_total = None
+        self.t_func_eval = None
         self.return_status = None
-        self.x_sol = []
-        self.t_solver_func_call = -1
+        self.x_sol = None
+        self.t_solver_func_call = None
+        self.obj_val = None
         
     def solve(self, opti_generator):
         raise NotImplementedError("This function must be implemented by a specific solver class")
@@ -44,6 +46,7 @@ class OptiSolver(SolverBase):
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
         self.return_status = stats['unified_return_status']
         self.x_sol = sol.value(opti_generator.opti.x)
+        self.obj_val = sol.value(opti_generator.opti.f)
         
 class QpsolSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -77,10 +80,11 @@ class QpsolSolver(SolverBase):
             self.t_total = stats['t_wall_preprocessing'] + stats['t_wall_solver'] + stats['t_wall_postprocessing']
         except:
             print(f"WARNING: was unable to extract total computation time")
-            self.t_total = -1
-        self.t_func_eval = -1
+            self.t_total = None
+        self.t_func_eval = None
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
+        self.obj_val = r['f'].full().flatten()[0]
         
         if "osqp" in self.name:
             print(stats)
@@ -113,11 +117,10 @@ class NlpsolSolver(SolverBase):
         try:
             self.t_total = stats['t_wall_preprocessing'] + stats['t_wall_solver'] + stats['t_wall_postprocessing']
         except:
-            self.t_total = -1
-        self.t_func_eval = -1
+            self.t_total = None
+        self.t_func_eval = None
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
-        
         
 # class AcadosSolver(SolverBase):
 #     def __init__(self, name, solver_opts={}, condensing='partial'):
@@ -159,10 +162,10 @@ class NlpsolSolver(SolverBase):
 #             self.x_sol = solver.get_iterate().x
 #         except Exception as e:
 #             print(f"Acados Solver failed! (error: {e})")
-#             self.return_status = -1
-#             self.nb_iter = -1
-#             self.t_total = -1
-#             self.t_func_eval = -1
+#             self.return_status = None
+#             self.nb_iter = None
+#             self.t_total = None
+#             self.t_func_eval = None
 #             self.x_sol = None
             
 #         print(self.x_sol)

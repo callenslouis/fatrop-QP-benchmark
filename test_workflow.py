@@ -5,14 +5,21 @@ og.generate()
 # og.generate_acados()
 
 
-# suite = SolverSuite(['hpipm-fast'])
-suite = SolverSuite(['fatrop', 'fatrop-qp'])
-# suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp'])
+# suite = SolverSuite(['fatrop'])
+# suite = SolverSuite(['fatrop', 'fatrop-qp'])
+suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp'])
+# suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp', 'qrqp', 'daqp'])
 # suite = SolverSuite(['fatrop', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 'osqp', 'daqp', 'qrqp', 'hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full', 'hpipm-robust-none', 'hpipm-robust-partial', 'hpipm-robust-full', 'hpipm-balance-none', 'hpipm-balance-partial', 'hpipm-balance-full'])
 # suite = SolverSuite(['fatrop', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 'osqp', 'daqp', 'qrqp', 'hpipm-fast', 'hpipm-robust', 'hpipm-balance'])
-suite.solve(og)
-suite.print_summary()
-suite.print_solutions()
 
-# og.small_test()
-# og.test_solve_acados()
+
+logger = Logger()
+for _ in range(10):
+    og.generate()
+    suite.solve(og)
+    logger.log(suite)
+
+suite.print_summary()
+# suite.print_solutions()
+
+logger.print_summary()

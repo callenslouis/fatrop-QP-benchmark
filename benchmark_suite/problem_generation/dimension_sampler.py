@@ -132,44 +132,73 @@ class DimensionSampler():
     def sample_feasible_matrices(self):
         # sample initial state and controls
         self.x.append(self.get_random_vector(self.nx[0]))
-        
+
+        # for fixed_size problems, the middle stages (excluding first and
+        # last) all share the same constraint/cost matrices
+        shared_dynamics_matrix = None
+        shared_eq_constr_matrix = None
+        shared_ineq_constr_matrix = None
+        shared_quadratic_cost = None
+        shared_linear_cost = None
+        if self.fixed_size and self.N > 1:
+            shared_dynamics_matrix = self.get_random_matrix(
+                self.nx[2], self.nx[1]+self.nu[1])
+            shared_eq_constr_matrix = self.get_random_matrix(
+                self.ng_eq[1], self.nx[1]+self.nu[1])
+            shared_ineq_constr_matrix = self.get_random_matrix(
+                self.ng_ineq[1], self.nx[1]+self.nu[1])
+            shared_quadratic_cost = (
+                self.get_random_matrix(self.nx[1]+self.nu[1],
+                                       self.nx[1]+self.nu[1],
+                                       pos_def=True)
+                + 1e4*np.eye(self.nx[1] + self.nu[1], self.nx[1] + self.nu[1]))
+            shared_linear_cost = self.get_random_matrix(1, self.nx[1]+self.nu[1])
+
         for k in range(self.N+1):
             self.u.append(self.get_random_vector(self.nu[k]))
             xu = np.vstack([self.x[k], self.u[k]])
-            
-            # dynamics 
+            is_shared_stage = self.fixed_size and 1 <= k <= self.N-1
+
+            # dynamics
             if k < self.N:
                 self.dynamics_matrix.append(
-                    self.get_random_matrix(self.nx[k+1], 
+                    shared_dynamics_matrix if is_shared_stage else
+                    self.get_random_matrix(self.nx[k+1],
                                            self.nx[k]+self.nu[k]))
                 self.x.append(self.dynamics_matrix[k] @ xu)
-                       
+
             # equality constraints
             self.eq_constr_matrix.append(
-                self.get_random_matrix(self.ng_eq[k], 
+                shared_eq_constr_matrix if is_shared_stage else
+                self.get_random_matrix(self.ng_eq[k],
                                        self.nx[k]+self.nu[k]))
             self.eq_constr_vec.append(self.eq_constr_matrix[k] @ xu)
-            
+
             # inequality constraints
             self.ineq_constr_matrix.append(
+                shared_ineq_constr_matrix if is_shared_stage else
                 self.get_random_matrix(self.ng_ineq[k], self.nx[k]+self.nu[k]))
             g_ineq_val = self.ineq_constr_matrix[k] @ xu
             self.lb.append(g_ineq_val +
                 self.get_random_matrix(self.ng_ineq[k], 1,
                                        min_val=self.config['lower_bounds']['lb'],
                                        max_val=self.config['upper_bounds']['lb']))
-            self.ub.append(g_ineq_val + 
+            self.ub.append(g_ineq_val +
                 self.get_random_matrix(self.ng_ineq[k], 1,
                                        min_val=self.config['lower_bounds']['ub'],
                                        max_val=self.config['upper_bounds']['ub']))
-                
+
             # objective terms
-            self.quadratic_cost.append(
-                self.get_random_matrix(self.nx[k]+self.nu[k], 
-                                       self.nx[k]+self.nu[k],
-                                       pos_def=True)
-                + 1e4*np.eye(self.nx[k] + self.nu[k], self.nx[k] + self.nu[k]))
+            if is_shared_stage:
+                self.quadratic_cost.append(shared_quadratic_cost)
+            else:
+                self.quadratic_cost.append(
+                    self.get_random_matrix(self.nx[k]+self.nu[k],
+                                           self.nx[k]+self.nu[k],
+                                           pos_def=True)
+                    + 1e4*np.eye(self.nx[k] + self.nu[k], self.nx[k] + self.nu[k]))
             self.linear_cost.append(
+                shared_linear_cost if is_shared_stage else
                 self.get_random_matrix(1, self.nx[k]+self.nu[k]))
         
             
