@@ -1,6 +1,7 @@
 import numpy as np
 from casadi import *
 # from acados_template import AcadosOcpQpOptions, AcadosOcpQpSolver
+import time
 
 class SolverBase:
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -17,6 +18,7 @@ class SolverBase:
         self.t_func_eval = -1
         self.return_status = None
         self.x_sol = []
+        self.t_solver_func_call = -1
         
     def solve(self, opti_generator):
         raise NotImplementedError("This function must be implemented by a specific solver class")
@@ -29,7 +31,10 @@ class OptiSolver(SolverBase):
         assert opti_generator.generated
         opti_generator.opti.solver(self.name, self.opts_casadi, self.solver_opts)
         try:
+            start_time = time.time()
             sol = opti_generator.opti.solve()
+            stop_time = time.time()
+            self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
             return        
@@ -57,7 +62,10 @@ class QpsolSolver(SolverBase):
         print(self.opts_casadi)
         S = qpsol(self.name, self.name, qp, self.opts_casadi)
         try:
+            start_time = time.time()
             r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
+            stop_time = time.time()
+            self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
             return
@@ -68,10 +76,14 @@ class QpsolSolver(SolverBase):
         try:
             self.t_total = stats['t_wall_preprocessing'] + stats['t_wall_solver'] + stats['t_wall_postprocessing']
         except:
+            print(f"WARNING: was unable to extract total computation time")
             self.t_total = -1
         self.t_func_eval = -1
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
+        
+        if "osqp" in self.name:
+            print(stats)
         
 class NlpsolSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -87,7 +99,10 @@ class NlpsolSolver(SolverBase):
             opts[self.name] = self.solver_opts
         S = nlpsol(self.name, self.name, qp, opts)
         try:
+            start_time = time.time()
             r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
+            stop_time = time.time()
+            self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
             return

@@ -40,7 +40,8 @@ class SolverSuite:
             'solver': self.solver_names,
             'return stats' : [self.solvers[n].return_status for n in self.solver_names],
             'number of iterations' : [self.solvers[n].nb_iter for n in self.solver_names],            
-            'total time' : [self.solvers[n].t_total for n in self.solver_names],
+            'total solver time' : [self.solvers[n].t_total for n in self.solver_names],
+            'total time' : [self.solvers[n].t_solver_func_call for n in self.solver_names],
             'func eval time' : [self.solvers[n].t_func_eval for n in self.solver_names],
         }
         
