@@ -14,7 +14,7 @@ suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpip
 
 
 logger = Logger()
-for _ in range(10):
+for _ in range(1000):
     og.generate()
     suite.solve(og)
     logger.log(suite)
@@ -23,3 +23,4 @@ suite.print_summary()
 # suite.print_solutions()
 
 logger.print_summary()
+plot_time_profile(logger)
