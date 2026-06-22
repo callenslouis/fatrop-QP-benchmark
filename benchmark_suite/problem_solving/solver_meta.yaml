@@ -1,7 +1,7 @@
 casadi_interface_type:
   default: 'qpsol'
   fatrop: 'opti'
-  fatrop-qp: 'opti'
+  fatrop-qp: 'qpsol'
   hpipm-fast-none: 'acados'
   hpipm-fast-partial: 'acados'
   hpipm-fast-full: 'acados'

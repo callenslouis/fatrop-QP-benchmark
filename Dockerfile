@@ -128,8 +128,8 @@ RUN cmake ..  \
     -DWITH_LAPACK=ON \
     -DWITH_BUILD_EIGEN3=OFF \
     -DWITH_BUILD_SIMDE=ON \
-    -DWITH_HPIPM=ON \
-    -DWITH_BUILD_HPIPM=ON \
+    -DWITH_HPIPM=OFF \
+    -DWITH_BUILD_HPIPM=OFF \
     -DWITH_BUILD_BLASFEO=ON \
     -DWITH_OSQP=ON \
     -DWITH_BUILD_OSQP=ON \
@@ -165,30 +165,30 @@ RUN patchelf --replace-needed ../../../external_projects/lib/libclarabel_c.so li
 
 
 ### Get ACADOS ###
-# WORKDIR /solvers
-# RUN git clone https://github.com/acados/acados.git
-# WORKDIR /solvers/acados
-# RUN git submodule update --init --recursive
+WORKDIR /solvers
+RUN git clone https://github.com/acados/acados.git
+WORKDIR /solvers/acados
+RUN git submodule update --init --recursive
 
-# RUN mkdir build
-# WORKDIR /solvers/acados/build
+RUN mkdir build
+WORKDIR /solvers/acados/build
 
-# RUN cmake .. \
-#     -DACADOS_WITH_HPIPM=ON \
-#     -DACADOS_WITH_QPOASES=OFF \
-#     -DACADOS_PYTHON=ON \
-#     -DCMAKE_BUILD_TYPE=Release
+RUN cmake .. \
+    -DACADOS_WITH_HPIPM=ON \
+    -DACADOS_WITH_QPOASES=OFF \
+    -DACADOS_PYTHON=ON \
+    -DCMAKE_BUILD_TYPE=Release
 
-# RUN make -j$(nproc)
-# RUN make install
+RUN make -j$(nproc)
+RUN make install
 
-# WORKDIR /solvers/acados/interfaces/acados_template
-# RUN pip install -e .
-# RUN pip uninstall casadi -y
+WORKDIR /solvers/acados/interfaces/acados_template
+RUN pip install -e .
+RUN pip uninstall casadi -y
 
-# ENV PYTHONPATH=/solvers/acados/interfaces/acados_template:$PYTHONPATH
-# ENV ACADOS_SOURCE_DIR=/solvers/acados
-# ENV LD_LIBRARY_PATH=/solvers/acados/lib:$LD_LIBRARY_PATH
+ENV PYTHONPATH=/solvers/acados/interfaces/acados_template:$PYTHONPATH
+ENV ACADOS_SOURCE_DIR=/solvers/acados
+ENV LD_LIBRARY_PATH=/solvers/acados/lib:$LD_LIBRARY_PATH
 
 # Some useful python packages
 WORKDIR /

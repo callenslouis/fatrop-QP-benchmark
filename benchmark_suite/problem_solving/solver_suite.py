@@ -25,8 +25,8 @@ class SolverSuite:
                 self.solvers[name] = QpsolSolver(plugin_name, solver_opts, extra_casadi_opts)
             elif interface_type == 'nlpsol':
                 self.solvers[name] = NlpsolSolver(plugin_name, solver_opts, extra_casadi_opts)
-            # elif interface_type == 'acados':
-            #     self.solvers[name] = AcadosSolver(plugin_name, solver_opts, extra_casadi_opts)
+            elif interface_type == 'acados':
+                self.solvers[name] = AcadosSolver(plugin_name, solver_opts, extra_casadi_opts)
             else:
                 self.solvers[name] = OptiSolver(plugin_name, solver_opts, extra_casadi_opts)
                     

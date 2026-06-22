@@ -1,6 +1,6 @@
 from .dimension_sampler import DimensionSampler
 from casadi import *
-# from acados_template import *
+from acados_template import *
 import json
 import zstandard as zstd
 import yaml
@@ -120,139 +120,176 @@ class OptiGenerator():
         self.generated = True
         
 
-    # def generate_acados(self):
-    #     """
-    #     Generate an OCP QP using acados_template.
+    def generate_acados(self):
+        """
+        Generate an OCP QP using acados_template.
         
-    #     This creates a structured discrete-time QP with stage-wise varying costs,
-    #     dynamics, and constraints that can be solved by HPIPM.
-    #     """
-    #     N = self.sampler.N
-    #     assert self.sampler.fixed_size
+        This creates a structured discrete-time QP with stage-wise varying costs,
+        dynamics, and constraints that can be solved by HPIPM.
+        """
+        N = self.sampler.N
+        assert self.sampler.fixed_size
 
-    #     # Create QP problem structure
-    #     qp = AcadosOcpQp(N)
+        # Create QP problem structure
+        qp = AcadosOcpQp(N)
         
-    #     # Set dynamics matrices for each stage
-    #     for k in range(N):
-    #         nx_k = int(self.sampler.nx[k])
-    #         nx_k1 = int(self.sampler.nx[k+1])
-    #         nu_k = int(self.sampler.nu[k])
+        # Set dynamics matrices for each stage
+        for k in range(N):
+            nx_k = int(self.sampler.nx[k])
+            nx_k1 = int(self.sampler.nx[k+1])
+            nu_k = int(self.sampler.nu[k])
             
-    #         # Extract A and B with correct dimensions
-    #         A_k = self.sampler.dynamics_matrix[k][:nx_k1, :nx_k]
-    #         B_k = self.sampler.dynamics_matrix[k][:nx_k1, nx_k:nx_k+nu_k]
+            # Extract A and B with correct dimensions
+            A_k = self.sampler.dynamics_matrix[k][:nx_k1, :nx_k]
+            B_k = self.sampler.dynamics_matrix[k][:nx_k1, nx_k:nx_k+nu_k]
             
-    #         qp.A[k] = A_k
-    #         qp.B[k] = B_k
-    #         # Set affine dynamics term to zero (purely linear dynamics)
-    #         qp.b[k] = np.zeros(nx_k1)
+            qp.A[k] = A_k
+            qp.B[k] = B_k
+            # Set affine dynamics term to zero (purely linear dynamics)
+            qp.b[k] = np.zeros(nx_k1)
             
-    #     # set constraints
-    #     for k in range(N):
-    #         nx_k = int(self.sampler.nx[k])
-    #         nu_k = int(self.sampler.nu[k])
+        # initial state, enforced as an equality bound constraint on x_0
+        nx_0 = int(self.sampler.nx[0])
+        nu_0 = int(self.sampler.nu[0])
+        # x0_val = self.sampler.x[0].flatten()
+        # qp.idxb[0] = nu_0 + np.arange(nx_0)
+        # qp.lbx[0] = x0_val
+        # qp.ubx[0] = x0_val
+        # qp.idxe[0] = np.arange(nx_0)
+
+        # set constraints
+        for k in range(N):
+            nx_k = int(self.sampler.nx[k])
+            nu_k = int(self.sampler.nu[k])
+
+            C_k = np.vstack([
+                self.sampler.eq_constr_matrix[k][:,:nx_k],
+                self.sampler.ineq_constr_matrix[k][:,:nx_k]
+            ])
+            D_k = np.vstack([
+                self.sampler.eq_constr_matrix[k][:,nx_k:nx_k+nu_k],
+                self.sampler.ineq_constr_matrix[k][:,nx_k:nx_k+nu_k]
+            ])
+            lg_k = np.vstack([
+                self.sampler.eq_constr_vec[k],
+                self.sampler.lb[k]
+            ])
+            ug_k = np.vstack([
+                self.sampler.eq_constr_vec[k],
+                self.sampler.ub[k]
+            ])
+
+            qp.C[k] = C_k
+            qp.D[k] = D_k
+            qp.lg[k] = lg_k
+            qp.ug[k] = ug_k
+            # no slacks are used, so every bound/general-constraint row needs an
+            # unslacked (-1) entry in idxs_rev
+            qp.idxs_rev[k] = -np.ones(C_k.shape[0], dtype=int)
             
-    #         C_k = np.vstack([
-    #             self.sampler.eq_constr_matrix[k][:,:nx_k],
-    #             self.sampler.ineq_constr_matrix[k][:,:nx_k]
-    #         ])
-    #         D_k = np.vstack([
-    #             self.sampler.eq_constr_matrix[k][:,nx_k:nx_k+nu_k],
-    #             self.sampler.ineq_constr_matrix[k][:,nx_k:nx_k+nu_k]
-    #         ])
-    #         lg_k = np.vstack([
-    #             self.sampler.eq_constr_vec[k],
-    #             self.sampler.lb[k]
-    #         ]) 
-    #         ug_k = np.vstack([
-    #             self.sampler.eq_constr_vec[k],
-    #             self.sampler.ub[k]
-    #         ])
+            # all constraints should be enforced, so mask is 1
+            qp.lg_mask[k] = np.ones(C_k.shape[0], dtype=int)
+            qp.ug_mask[k] = np.ones(C_k.shape[0], dtype=int)
+
+        # terminal constraints
+        nx_N = int(self.sampler.nx[N])
+        C_N = np.vstack([
+            self.sampler.eq_constr_matrix[N][:, :nx_N],
+            self.sampler.ineq_constr_matrix[N][:, :nx_N]
+        ])
+        lg_N = np.vstack([
+            self.sampler.eq_constr_vec[N],
+            self.sampler.lb[N]
+        ])
+        ug_N = np.vstack([
+            self.sampler.eq_constr_vec[N],
+            self.sampler.ub[N]
+        ])
+        qp.C[N] = C_N
+        qp.lg[N] = lg_N
+        qp.ug[N] = ug_N
+        qp.idxs_rev[N] = -np.ones(C_N.shape[0], dtype=int)
+        qp.lg_mask[N] = np.ones(C_N.shape[0], dtype=int)
+        qp.ug_mask[N] = np.ones(C_N.shape[0], dtype=int)
+
+        # Set cost matrices for each stage
+        for k in range(N+1):
+            nx_k = int(self.sampler.nx[k])
+            nu_k = int(self.sampler.nu[k])
             
-    #         qp.C[k] = C_k
-    #         qp.D[k] = D_k
-    #         qp.lg[k] = lg_k
-    #         qp.ug[k] = ug_k
+            # Extract quadratic and linear cost for the full state-control vector
+            Q_k = self.sampler.quadratic_cost[k][:nx_k, :nx_k]
+            q_k = self.sampler.linear_cost[k].flatten()[:nx_k]
+            R_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, nx_k:nx_k+nu_k]
+            r_k = self.sampler.linear_cost[k].flatten()[nx_k:nx_k+nu_k]
+            S_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, :nx_k]
+            
+            qp.Q[k] = Q_k
+            qp.q[k] = q_k
+            qp.R[k] = R_k
+            qp.r[k] = r_k
+            qp.S[k] = S_k
         
-    #     # Set cost matrices for each stage
-    #     for k in range(N):
-    #         nx_k = int(self.sampler.nx[k])
-    #         nu_k = int(self.sampler.nu[k])
-            
-    #         # Extract quadratic and linear cost for the full state-control vector
-    #         Q_k = self.sampler.quadratic_cost[k][:nx_k, :nx_k]
-    #         q_k = self.sampler.linear_cost[k].flatten()[:nx_k]
-    #         R_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, nx_k:nx_k+nu_k]
-    #         r_k = self.sampler.linear_cost[k].flatten()[nx_k:nx_k+nu_k]
-    #         S_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, :nx_k]
-            
-    #         qp.Q[k] = Q_k
-    #         qp.q[k] = q_k
-    #         qp.R[k] = R_k
-    #         qp.r[k] = r_k
-    #         qp.S[k] = S_k
+        # Terminal cost (only on state)
+        nx_N = int(self.sampler.nx[N])
+        Q_N = self.sampler.quadratic_cost[N][:nx_N, :nx_N]
+        q_N = self.sampler.linear_cost[N].flatten()[:nx_N]
+        qp.Q_terminal = Q_N
+        qp.q_terminal = q_N
         
-    #     # Terminal cost (only on state)
-    #     nx_N = int(self.sampler.nx[N])
-    #     Q_N = self.sampler.quadratic_cost[N][:nx_N, :nx_N]
-    #     q_N = self.sampler.linear_cost[N].flatten()[:nx_N]
-    #     qp.Q_terminal = Q_N
-    #     qp.q_terminal = q_N
+        # Set initial state
+        qp.x0 = self.sampler.x[0].flatten()
         
-    #     # Set initial state
-    #     qp.x0 = self.sampler.x[0].flatten()
+        self.ocp_acados = qp
+        self.generated = True
         
-    #     self.ocp_acados = qp
-    #     self.generated = True
-        
-    #     return
+        return
     
-    # def test_solve_acados(self):
-    #     """
-    #     Solve the acados OCP QP problem and return solution statistics.
+    def test_solve_acados(self):
+        """
+        Solve the acados OCP QP problem and return solution statistics.
         
-    #     Returns:
-    #         Dictionary containing:
-    #         - status: Solver status (0 = success)
-    #         - iterations: Number of solver iterations
-    #         - cost: Optimal cost value
-    #         - x_opt: State trajectory
-    #         - u_opt: Control trajectory
-    #         - time_tot: Total solve time
-    #     """
-    #     assert self.generated, "OCP not generated. Call generate_acados() first."
+        Returns:
+            Dictionary containing:
+            - status: Solver status (0 = success)
+            - iterations: Number of solver iterations
+            - cost: Optimal cost value
+            - x_opt: State trajectory
+            - u_opt: Control trajectory
+            - time_tot: Total solve time
+        """
+        assert self.generated, "OCP not generated. Call generate_acados() first."
         
-    #     # Create solver options
-    #     solver_opts = AcadosOcpQpOptions()
-    #     solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
+        # Create solver options
+        solver_opts = AcadosOcpQpOptions()
+        solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
         
-    #     # Create and solve with QP solver
-    #     solver = AcadosOcpQpSolver(self.ocp_acados, solver_opts)
-    #     status = solver.solve()        
-    #     print(f"Called solve: status = {status}")
-    #     # return stats
+        # Create and solve with QP solver
+        solver = AcadosOcpQpSolver(self.ocp_acados, solver_opts)
+        status = solver.solve()        
+        print(f"Called solve: status = {status}")
+        # return stats
     
-    # def small_test(self):
-    #     # problem_path = "ocp_qp_benchmark/ocp_qp_dataset_collection/random_qp/prob_0/prob_0.json.zst"
-    #     problem_path = "ocp_qp_dataset_collection/random_qp/prob_0/prob_0.json.zst"
-    #     qp_solver_name = "PARTIAL_CONDENSING_HPIPM"
+    def small_test(self):
+        # problem_path = "ocp_qp_benchmark/ocp_qp_dataset_collection/random_qp/prob_0/prob_0.json.zst"
+        problem_path = "ocp_qp_dataset_collection/random_qp/prob_0/prob_0.json.zst"
+        qp_solver_name = "PARTIAL_CONDENSING_HPIPM"
 
-    #     # read json data
-    #     if problem_path.endswith(".json.zst"):
-    #         data = decompress(problem_path)
-    #     elif problem_path.endswith(".json"):
-    #         with open(problem_path, 'r') as f:
-    #             data = json.load(f)
-    #     else:
-    #         raise ValueError(f"Unsupported file format for problem data: {problem_path}")
+        # read json data
+        if problem_path.endswith(".json.zst"):
+            data = decompress(problem_path)
+        elif problem_path.endswith(".json"):
+            with open(problem_path, 'r') as f:
+                data = json.load(f)
+        else:
+            raise ValueError(f"Unsupported file format for problem data: {problem_path}")
 
-    #     print(f"Loading json data:\n{data.keys()}")
-    #     qp = AcadosOcpQp.from_json(json_data=data)
-    #     solver_options = AcadosOcpQpOptions()
-    #     solver_options.qp_solver = qp_solver_name
+        print(f"Loading json data:\n{data.keys()}")
+        qp = AcadosOcpQp.from_json(json_data=data)
+        solver_options = AcadosOcpQpOptions()
+        solver_options.qp_solver = qp_solver_name
 
-    #     solver = AcadosOcpQpSolver(qp, solver_options)
-    #     stats = solver.solve()
-    #     iter = solver.get_stats("iter")
-    #     print(f"{qp_solver_name} solved in {iter} iterations with status {stats}")
+        solver = AcadosOcpQpSolver(qp, solver_options)
+        stats = solver.solve()
+        iter = solver.get_stats("iter")
+        print(f"{qp_solver_name} solved in {iter} iterations with status {stats}")

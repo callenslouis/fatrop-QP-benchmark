@@ -6,16 +6,16 @@ lower_bounds:
   nx: 1
   nu: 0
   ng_eq: 0
-  ng_ineq: 2
+  ng_ineq: 0
   lb: -10
   ub: 1
 
 upper_bounds:
-  N: 10
+  N: 20
   nx: 5
   nu: 5
   ng_eq: 5
-  ng_ineq: 5
+  ng_ineq: 10
   lb: -1
   ub: 10
 

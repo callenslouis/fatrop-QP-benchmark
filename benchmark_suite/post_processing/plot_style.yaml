@@ -1,0 +1,33 @@
+# Plotting style for solver curves.
+#
+# `families` maps a solver-name prefix (the part before the first '-') to a
+# base color (hex). Solvers sharing a family share that hue; if a family has
+# several "modes" (e.g. hpipm's fast/robust/balance), each mode gets its own
+# shade of the family hue, computed automatically.
+#
+# `linestyle_map` maps a name token to a linestyle. Tokens listed here are
+# also excluded when grouping solvers into modes for shading purposes, since
+# they describe a variant (e.g. condensing strategy) rather than a distinct
+# method.
+#
+# `overrides` lets you pin an exact color/linestyle for a specific solver
+# name, bypassing the automatic rules above entirely.
+
+families:
+  fatrop: "#1f77b4"
+  hpipm: "#2ca02c"
+  osqp: "#ff7f0e"
+  clarabel: "#8c564b"
+  qpoases: "#e377c2"
+  daqp: "#7f7f7f"
+
+linestyle_map:
+  qp: dashed
+  partial: dashed
+  full: solid
+  none: solid
+
+default_color: "#333333"
+default_linestyle: solid
+
+overrides: {}

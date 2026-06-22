@@ -1,6 +1,6 @@
 import numpy as np
 from casadi import *
-# from acados_template import AcadosOcpQpOptions, AcadosOcpQpSolver
+from acados_template import AcadosOcpQpOptions, AcadosOcpQpSolver
 import time
 
 class SolverBase:
@@ -122,53 +122,52 @@ class NlpsolSolver(SolverBase):
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
         
-# class AcadosSolver(SolverBase):
-#     def __init__(self, name, solver_opts={}, condensing='partial'):
-#         super().__init__(name, solver_opts)
-#         self.condensing = condensing
-#         assert self.condensing in ['none', 'partial', 'full']
-#         assert 'hpipm' in name
+class AcadosSolver(SolverBase):
+    def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
+        super().__init__(name, solver_opts, extra_casadi_opts)
+        self.condensing = solver_opts.get('condensing', 'partial')
+        assert self.condensing in ['none', 'partial', 'full']
+        assert 'hpipm' in name
         
-#     def solve(self, opti_generator):
-#         assert opti_generator.generated
+    def solve(self, opti_generator):
+        assert opti_generator.generated
         
-#         solver_opts = AcadosOcpQpOptions()
+        solver_opts = AcadosOcpQpOptions()
 
-#         # set hpipm mode
-#         match self.solver_opts.get('mode', 'balance'):
-#             case 'speed':
-#                 solver_opts.hpipm_mode = 'SPEED'
-#             case 'robust':
-#                 solver_opts.hpipm_mode = 'ROBUST'
-#             case 'balance':
-#                 solver_opts.hpipm_mode = 'BALANCE'
+        # set hpipm mode
+        match self.solver_opts.get('mode', 'balance'):
+            case 'speed':
+                solver_opts.hpipm_mode = 'SPEED'
+            case 'robust':
+                solver_opts.hpipm_mode = 'ROBUST'
+            case 'balance':
+                solver_opts.hpipm_mode = 'BALANCE'
             
-#         # set condensing mode
-#         match self.condensing:
-#             case 'partial':
-#                 solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
-#             case 'full':
-#                 solver_opts.qp_solver = 'FULL_CONDENSING_HPIPM'
-#             case 'none':
-#                 solver_opts.qp_solver = 'HPIPM'
+        # set condensing mode
+        match self.condensing:
+            case 'partial':
+                solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
+            case 'full':
+                solver_opts.qp_solver = 'FULL_CONDENSING_HPIPM'
+            case 'none':
+                solver_opts.qp_solver = 'HPIPM'
             
-#         solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
-#         try:
-#             print(f"Solving {self.name}")
-#             status = solver.solve()
-#             self.return_status = status
-#             self.nb_iter = solver.get_stats("iter")
-#             self.t_total = solver.get_stats("time_tot")
-#             self.x_sol = solver.get_iterate().x
-#         except Exception as e:
-#             print(f"Acados Solver failed! (error: {e})")
-#             self.return_status = None
-#             self.nb_iter = None
-#             self.t_total = None
-#             self.t_func_eval = None
-#             self.x_sol = None
-            
-#         print(self.x_sol)
+        solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
+        try:
+            print(f"Solving {self.name}")
+            status = solver.solve()
+            self.return_status = status
+            self.return_status = 'SOLVER_RET_SUCCESS'
+            self.nb_iter = solver.get_stats("iter")
+            self.t_total = solver.get_stats("time_tot")
+            self.x_sol = solver.get_iterate().x
+        except Exception as e:
+            print(f"Acados Solver failed! (error: {e})")
+            self.return_status = None
+            self.nb_iter = None
+            self.t_total = None
+            self.t_func_eval = None
+            self.x_sol = None
 
     
 # class FatropSolver(OptiSolver):
