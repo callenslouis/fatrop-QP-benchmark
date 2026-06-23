@@ -1,25 +1,32 @@
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
-index 0b9d0eb83..71aed0d9b 100644
+index 0b9d0eb83..67e3d62b6 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 +++ b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
-@@ -109,6 +109,8 @@ namespace casadi {
-         } else {
-           casadi_error("Unknown option for structure_detection: '" + v + "'.");
-         }
-+      } else if (op.first=="fatrop") {
-+        fatrop_options_ = op.second;
-       }
-     }
+@@ -98,6 +98,8 @@ namespace casadi {
+       } else if (op.first=="ng") {
+         ngs_ = op.second;
+         struct_cnt++;
++      } else if (op.first=="fatrop"){
++        opts_ = op.second;
+       } else if (op.first=="structure_detection") {
+         std::string v = op.second;
+         if (v=="auto") {
+@@ -1059,7 +1061,6 @@ casadi_int i, column;
+   solve(const double** arg, double** res, casadi_int* iw, double* w, void* mem) const {
+     auto m = static_cast<FatropConicMemory*>(mem);
  
-@@ -1103,7 +1105,32 @@ casadi_int i, column;
+-
+     casadi_fatrop_conic_solve(&m->d, arg, res, iw, w);
  
+     // Statistics
+@@ -1101,13 +1102,35 @@ casadi_int i, column;
  
+     uout() << "ocp_interface" << ocp_interface.get_horizon_length << std::endl;
+ 
+-
      FatropOcpCSolver* s = fatrop_ocp_c_create(&ocp_interface, 0, 0);
 -    fatrop_ocp_c_set_option_bool(s, "accept_every_trial_step", false);
-+
-+    // pass on options to fatrop
-+    for (const auto& kv : fatrop_options_) {
-+      std::cout << "passing options " << kv.first.c_str() << " = " << kv.second << std::endl;
++    for (const auto& kv : opts_) {
 +      switch (fatrop_ocp_c_option_type(kv.first.c_str())) {
 +        case 0:
 +          fatrop_ocp_c_set_option_double(s, kv.first.c_str(), kv.second);
@@ -32,8 +39,8 @@ index 0b9d0eb83..71aed0d9b 100644
 +          break;
 +        case 3:
 +          {
-+            std::string v = kv.second.to_string();
-+            fatrop_ocp_c_set_option_string(s, kv.first.c_str(), v.c_str());
++            std::string str = kv.second.to_string();
++            fatrop_ocp_c_set_option_string(s, kv.first.c_str(), str.c_str());
 +          }
 +          break;
 +        case -1:
@@ -42,22 +49,55 @@ index 0b9d0eb83..71aed0d9b 100644
 +          casadi_error("Unknown option type.");
 +      }
 +    }
++    // fatrop_ocp_c_set_option_bool(s, "accept_every_trial_step", false);
  
      int ret = fatrop_ocp_c_solve(s);
  
+-    uout() << "ret" << ret << std::endl;
++    // uout() << "ret" << ret << std::endl;
+ 
+     if (ret) {
+       m->d_qp.success = false;
+@@ -1137,7 +1160,7 @@ casadi_int i, column;
+       offset_casadi += p->nx[k]+p->nu[k];
+     }
+ 
+-    blasfeo_print_dvec(offset_casadi, const_cast<blasfeo_dvec*>(primal), 0);
++    // blasfeo_print_dvec(offset_casadi, const_cast<blasfeo_dvec*>(primal), 0);
+ 
+     m->d_qp.success = true;
+     m->d_qp.unified_return_status = SOLVER_RET_SUCCESS;
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.hpp b/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
-index b5a1776e4..6d86e4696 100644
+index b5a1776e4..cd540c898 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
 +++ b/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
-@@ -222,6 +222,8 @@ namespace casadi {
-     bool warm_start_;
-     double inf_;
+@@ -127,6 +127,9 @@ namespace casadi {
+     const Options& get_options() const override { return options_;}
+     ///@}
  
-+    Dict fatrop_options_;
++    /// All FATROP options
++    Dict opts_;
 +
-   };
+     void set_fatrop_conic_prob();
  
+     /** \brief  Initialize */
+diff --git a/casadi/interfaces/fatrop/fatrop_conic_runtime.hpp b/casadi/interfaces/fatrop/fatrop_conic_runtime.hpp
+index 2a8801eda..4f42490ca 100644
+--- a/casadi/interfaces/fatrop/fatrop_conic_runtime.hpp
++++ b/casadi/interfaces/fatrop/fatrop_conic_runtime.hpp
+@@ -115,9 +115,9 @@ int casadi_fatrop_conic_solve(casadi_fatrop_conic_data<T1>* d, const double** ar
+     const casadi_qp_prob<T1>* p_qp = p->qp;
+     casadi_qp_data<T1>* d_qp = d->qp;
  
+-    for (int i=0;i<casadi_sp_nnz(p_qp->sp_a);++i) {
+-      printf("a %d: %e\n", i, d_qp->a[i]);
+-    }
++    // for (int i=0;i<casadi_sp_nnz(p_qp->sp_a);++i) {
++    //   printf("a %d: %e\n", i, d_qp->a[i]);
++    // }
+ 
+     casadi_fatrop_conic_mproject(-1.0, d_qp->a, p_qp->sp_a, d->AB, p->ABsp, d->pv);
+     casadi_project(d_qp->a, p_qp->sp_a, d->CD, p->CDsp, d->pv);
 diff --git a/casadi/interfaces/hpipm/hpipm_runtime.hpp b/casadi/interfaces/hpipm/hpipm_runtime.hpp
 index 7c8c27432..21b84a730 100644
 --- a/casadi/interfaces/hpipm/hpipm_runtime.hpp

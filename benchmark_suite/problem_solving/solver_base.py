@@ -13,7 +13,8 @@ class SolverBase:
         for n, v in extra_casadi_opts.items():
             self.opts_casadi[n] = v
         self.solver_opts = solver_opts
-        
+    
+    def reset(self):    
         self.nb_iter = None
         self.t_total = None
         self.t_func_eval = None
@@ -21,7 +22,7 @@ class SolverBase:
         self.x_sol = None
         self.t_solver_func_call = None
         self.obj_val = None
-        
+    
     def solve(self, opti_generator):
         raise NotImplementedError("This function must be implemented by a specific solver class")
     
@@ -31,6 +32,7 @@ class OptiSolver(SolverBase):
                 
     def solve(self, opti_generator):
         assert opti_generator.generated
+        self.reset()
         opti_generator.opti.solver(self.name, self.opts_casadi, self.solver_opts)
         try:
             start_time = time.time()
@@ -54,6 +56,7 @@ class QpsolSolver(SolverBase):
     
     def solve(self, opti_generator):
         assert opti_generator.generated
+        self.reset()
         qp = {
             'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
         }
@@ -62,7 +65,6 @@ class QpsolSolver(SolverBase):
         # opts['printLevel'] = 'none'
         # for option_name, option_value in self.solver_opts.items():
         #     opts[option_name] = option_value
-        print(self.opts_casadi)
         S = qpsol(self.name, self.name, qp, self.opts_casadi)
         try:
             start_time = time.time()
@@ -95,6 +97,7 @@ class NlpsolSolver(SolverBase):
         
     def solve(self, opti_generator):
         assert opti_generator.generated
+        self.reset()
         qp = {
             'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
         }
@@ -131,6 +134,7 @@ class AcadosSolver(SolverBase):
         
     def solve(self, opti_generator):
         assert opti_generator.generated
+        self.reset()
         
         solver_opts = AcadosOcpQpOptions()
 
@@ -147,10 +151,14 @@ class AcadosSolver(SolverBase):
         match self.condensing:
             case 'partial':
                 solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
+                solver_opts.qp_solver_cond_N = int(opti_generator.sampler.N/2)
             case 'full':
                 solver_opts.qp_solver = 'FULL_CONDENSING_HPIPM'
             case 'none':
-                solver_opts.qp_solver = 'HPIPM'
+                solver_opts.qp_solver = 'PARTIAL_CONDENSING_HPIPM'
+                solver_opts.qp_solver_cond_N = opti_generator.sampler.N
+            case _:
+                print("Warning: condensing mode not properly set")
             
         solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
         try:

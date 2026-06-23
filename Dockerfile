@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y \
     python3-pip \
     nano \
     curl \
+    wget \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl https://sh.rustup.rs -sSf | sh -s -- -y
@@ -45,6 +46,8 @@ WORKDIR /solvers
 ### Get FATROP ###
 RUN git clone https://github.com/callenslouis/fatrop.git
 WORKDIR /solvers/fatrop
+COPY patches/ /tmp/patches/
+RUN git apply /tmp/patches/fatrop.patch
 RUN git checkout fatrop-qp-interfacing
 RUN mkdir /build
 WORKDIR /solvers/fatrop/build
@@ -109,8 +112,7 @@ WORKDIR /casadi
 RUN git checkout nightly-fatropv1 || true
 
 # add hpipm printing patch
-COPY patches/ /tmp/patches/
-RUN git apply /tmp/patches/casadi_hpipm_printing.patch
+RUN git apply /tmp/patches/casadi.patch
 
 # Create build directory
 RUN mkdir build

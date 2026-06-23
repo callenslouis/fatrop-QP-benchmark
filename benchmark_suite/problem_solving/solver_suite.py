@@ -14,7 +14,7 @@ class SolverSuite:
         with open(meta_path) as f:
             self.solver_meta = yaml.safe_load(f)
         
-        default_interface_type = self.solver_meta['casadi_interface_type']['default']
+        default_interface_type = self.solver_meta['casadi_interface_type']['default']        
         for name in solvers:
             plugin_name = self.solver_meta['casadi_plugin_name'].get(name, name)
             solver_opts = self.solver_meta['solver_opts'].get(name, {})

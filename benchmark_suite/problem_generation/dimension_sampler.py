@@ -75,6 +75,15 @@ class DimensionSampler():
                                             max_ng_eq+1)
             self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
                                         [self.config['upper_bounds']['ng_ineq']]*(self.N+1))
+            
+        if not self.sizes_sanity_check():
+            self.sample_sizes() # try again
+            
+    def sizes_sanity_check(self):
+        total_nb_constraints = np.sum(self.ng_eq) + np.sum(self.ng_ineq)
+        total_nb_vars = np.sum(self.nx) + np.sum(self.nu)
+        
+        return (total_nb_constraints < total_nb_vars)
     
     def sample_matrices(self):
         for k in range(self.N+1 if not self.fixed_size else 1):

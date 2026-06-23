@@ -25,7 +25,7 @@ linestyle_map:
   qp: dashed
   partial: dashed
   full: solid
-  none: solid
+  none: dotted
 
 default_color: "#333333"
 default_linestyle: solid

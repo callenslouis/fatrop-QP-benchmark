@@ -2,8 +2,8 @@ dummy_mode: False
 fixed_size: True
 
 lower_bounds:
-  N: 3
-  nx: 1
+  N: 10
+  nx: 0
   nu: 0
   ng_eq: 0
   ng_ineq: 0
@@ -11,10 +11,10 @@ lower_bounds:
   ub: 1
 
 upper_bounds:
-  N: 20
-  nx: 5
-  nu: 5
-  ng_eq: 5
+  N: 50
+  nx: 10
+  nu: 10
+  ng_eq: 10
   ng_ineq: 10
   lb: -1
   ub: 10

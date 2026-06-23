@@ -1,5 +1,6 @@
 casadi_interface_type:
   default: 'qpsol'
+  ipopt: 'opti'
   fatrop: 'opti'
   fatrop-qp: 'qpsol'
   hpipm-fast-none: 'acados'
@@ -31,6 +32,7 @@ casadi_plugin_name:
   hpipm-balance: 'hpipm'
 
 solver_opts:
+  ipopt: {'print_level':0}
   fatrop: {'print_level':0}
   # fatrop-qp: {'qp':True, 'print_level':0}
   fatrop-qp: {'print_level':0, 'qp':True}
