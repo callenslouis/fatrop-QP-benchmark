@@ -5,7 +5,7 @@ from datetime import datetime
 from benchmark_suite.post_processing.plot_style import get_solver_styles, load_style_config
 
 
-def plot_time_profile(logger, time_field='t_total', ax=None, show=True, save=True, style_config=None):
+def plot_time_profile(logger, **kwargs):
     """Plot, for each solver, the percentage of problems solved within a given time.
 
     Only problems with a successful return status are counted as solved. The
@@ -19,11 +19,19 @@ def plot_time_profile(logger, time_field='t_total', ax=None, show=True, save=Tru
     condensing is dashed). Pass `style_config` to use an already-loaded
     config dict instead of re-reading the file.
     """
+    # default params
+    time_field = kwargs.get('time_field', 't_total')
+    ax = kwargs.get('ax', None)
+    show = kwargs.get('show', True)
+    save = kwargs.get('save', True)
+    style_config = kwargs.get('style_config', None)
+    
     df = logger.to_dataframe()
     nb_problems = df['problem'].nunique()
 
     if ax is None:
-        fig, ax = plt.subplots()
+        fig, ax = plt.subplots(figsize=(9, 6))
+        fig.subplots_adjust(right=0.75)
 
     if style_config is None:
         style_config = load_style_config()
@@ -44,7 +52,7 @@ def plot_time_profile(logger, time_field='t_total', ax=None, show=True, save=Tru
     ax.set_ylabel('problems solved [%]')
     ax.set_ylim(0, 100)
     ax.set_title('Solver time profile')
-    ax.legend()
+    ax.legend(loc='center left', bbox_to_anchor=(1.0, 0.5))
     ax.grid(True, which='both', alpha=0.3)
 
     if save:

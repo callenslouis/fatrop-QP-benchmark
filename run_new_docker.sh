@@ -3,7 +3,7 @@
 echo "Building Docker image..."
 
 # Build the image from the Dockerfile in the current directory
-# docker build -t fatrop_qp_image .
+# docker build --no-cache -t fatrop_qp_image .
 docker build -t fatrop_qp_image .
 
 # clear

@@ -3,19 +3,19 @@ fixed_size: True
 
 lower_bounds:
   N: 10
-  nx: 0
-  nu: 0
+  nx: 2
+  nu: 2
   ng_eq: 0
   ng_ineq: 0
   lb: -10
   ub: 1
 
 upper_bounds:
-  N: 50
+  N: 20
   nx: 10
-  nu: 10
-  ng_eq: 10
-  ng_ineq: 10
+  nu: 5
+  ng_eq: 5
+  ng_ineq: 5
   lb: -1
   ub: 10
 

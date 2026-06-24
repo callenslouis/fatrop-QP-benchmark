@@ -20,6 +20,7 @@ class Logger():
                 't_solver_func_call': solver.t_solver_func_call,
                 't_func_eval': solver.t_func_eval,
                 'obj_val': solver.obj_val,
+                'err_msg': solver.err_msg
             })
 
     def to_dataframe(self):
@@ -42,3 +43,21 @@ class Logger():
         )
         print(f"\n\n")
         print(summary)
+        
+    def print_all_error_messages(self):
+        df = self.to_dataframe()
+        if df.empty:
+            print("No data logged yet")
+            return
+        
+        solvers = df['solver'].unique()
+        for s in solvers:
+            df_err_msg = df[(df['solver'] == s) & (df['err_msg'].notna())]
+            if not df_err_msg.empty:
+                print(f"\nError messages for solver: {s}")
+                with pd.option_context('display.max_colwidth', None):
+                    print(df_err_msg[['problem', 'err_msg']].to_string(index=False))
+
+        # print(f"\n\n")
+        # print(df_err_msg)
+        # print(df_err_msg.groupby('solver'))

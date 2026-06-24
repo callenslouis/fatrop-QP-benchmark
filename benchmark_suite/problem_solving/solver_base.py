@@ -22,6 +22,7 @@ class SolverBase:
         self.x_sol = None
         self.t_solver_func_call = None
         self.obj_val = None
+        self.err_msg = None
     
     def solve(self, opti_generator):
         raise NotImplementedError("This function must be implemented by a specific solver class")
@@ -41,12 +42,15 @@ class OptiSolver(SolverBase):
             self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
+            self.err_msg = str(e)
             return        
         stats = sol.stats()
         self.nb_iter = stats['iter_count']
         self.t_total = stats['t_wall_total']
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
         self.return_status = stats['unified_return_status']
+        if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
+            self.err_msg = self.return_status
         self.x_sol = sol.value(opti_generator.opti.x)
         self.obj_val = sol.value(opti_generator.opti.f)
         
@@ -73,6 +77,7 @@ class QpsolSolver(SolverBase):
             self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
+            self.err_msg = str(e)
             return
         x_sol = r['x'].full().flatten()
 
@@ -87,6 +92,9 @@ class QpsolSolver(SolverBase):
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
         self.obj_val = r['f'].full().flatten()[0]
+        
+        if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
+            self.err_msg = self.return_status
         
         if "osqp" in self.name:
             print(stats)
@@ -112,6 +120,7 @@ class NlpsolSolver(SolverBase):
             self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
+            self.err_msg = str(e)
             return
         x_sol = r['x'].full().flatten()
 
@@ -124,6 +133,9 @@ class NlpsolSolver(SolverBase):
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
+        
+        if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
+            self.err_msg = self.return_status
         
 class AcadosSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -162,20 +174,21 @@ class AcadosSolver(SolverBase):
             
         solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
         try:
-            print(f"Solving {self.name}")
+            start_time = time.time()
             status = solver.solve()
+            stop_time = time.time()
+            self.t_solver_func_call = stop_time - start_time
             self.return_status = status
             self.return_status = 'SOLVER_RET_SUCCESS'
             self.nb_iter = solver.get_stats("iter")
             self.t_total = solver.get_stats("time_tot")
             self.x_sol = solver.get_iterate().x
+            
+            if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
+                self.err_msg = self.return_status
         except Exception as e:
             print(f"Acados Solver failed! (error: {e})")
-            self.return_status = None
-            self.nb_iter = None
-            self.t_total = None
-            self.t_func_eval = None
-            self.x_sol = None
+            self.err_msg = str(e)
 
     
 # class FatropSolver(OptiSolver):

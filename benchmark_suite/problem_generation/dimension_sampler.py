@@ -55,7 +55,7 @@ class DimensionSampler():
                                 [self.config['upper_bounds']['nu']])*np.ones(self.N+1, dtype=np.int64)
             self.nu[self.N] = 0
             
-            max_ng_eq = min(self.config['upper_bounds']['ng_eq'], self.nx[0] + self.nu[0])
+            max_ng_eq = min(self.config['upper_bounds']['ng_eq'], self.nx[0]*0 + self.nu[0])
             self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']], 
                                            max_ng_eq+1)*np.ones(self.N+1, dtype=np.int64)
             self.ng_eq[self.N] = np.random.randint([self.config['lower_bounds']['ng_eq']], self.nx[self.N])
@@ -70,7 +70,7 @@ class DimensionSampler():
             self.nu[self.N] = 0
             
             max_ng_eq = np.minimum(np.array([self.config['upper_bounds']['ng_eq']]*(self.N+1)),
-                                    self.nx + self.nu)
+                                    0*self.nx + self.nu)
             self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']]*(self.N+1), 
                                             max_ng_eq+1)
             self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
@@ -80,7 +80,10 @@ class DimensionSampler():
             self.sample_sizes() # try again
             
     def sizes_sanity_check(self):
-        total_nb_constraints = np.sum(self.ng_eq) + np.sum(self.ng_ineq)
+        total_nb_constraints = np.sum(self.ng_eq) + \
+            np.sum(self.ng_ineq) + \
+            np.sum(self.nx[1:])
+            
         total_nb_vars = np.sum(self.nx) + np.sum(self.nu)
         
         return (total_nb_constraints < total_nb_vars)

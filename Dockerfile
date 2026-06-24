@@ -46,8 +46,6 @@ WORKDIR /solvers
 ### Get FATROP ###
 RUN git clone https://github.com/callenslouis/fatrop.git
 WORKDIR /solvers/fatrop
-COPY patches/ /tmp/patches/
-RUN git apply /tmp/patches/fatrop.patch
 RUN git checkout fatrop-qp-interfacing
 RUN mkdir /build
 WORKDIR /solvers/fatrop/build
@@ -55,63 +53,14 @@ RUN cmake ..
 RUN make -j$(nproc)
 RUN make install -j$(nproc)
 
-### Get DAQP ### --> letting casadi build this
-# WORKDIR /solvers
-# RUN git clone https://github.com/darnstrom/daqp.git
-# WORKDIR /solvers/daqp
-# # RUN mkdir /build
-# WORKDIR /solvers/daqp/build
-# RUN cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
-# RUN make -j$(nproc)
-# RUN make install -j$(nproc)
-
-# ### Get OSQP ###  --> let casadi build it
-# WORKDIR /solvers
-# RUN git clone https://github.com/osqp/osqp.git
-# # RUN mkdir /osqp/build
-# WORKDIR /solvers/osqp/build
-# RUN cmake ..
-# RUN make -j$(nproc)
-# RUN make install -j$(nproc)
-
-### Get HPIPM ### --> let casadi build it
-# WORKDIR /solvers
-# # RUN git clone https://github.com/giaf/hpipm.git
-# RUN git clone https://github.com/jgillis/hpipm.git
-# # WORKDIR /solvers/hpipm/build
-# WORKDIR /solvers/hpipm
-# RUN git checkout 5aac723660da0e1c9c47a9b98a0a80c5789aaed4
-# WORKDIR /solvers/hpipm/build
-# RUN cmake .. -DHPIPM_FIND_BLASFEO=ON -DCMAKE_INSTALL_PREFIX=/usr/local
-# RUN make -j$(nproc)
-# RUN make install -j$(nproc)
-# RUN ln -s /usr/local/cmake/hpipmConfig.cmake /usr/local/cmake/HPIPMConfig.cmake && \
-#     ln -s /usr/local/cmake/hpipmConfig.cmake /usr/local/cmake/hpipm-config.cmake
-
-### Get qpOASES ### --> let casadi build it
-# WORKDIR /solvers
-# RUN git clone https://github.com/coin-or/qpOASES.git
-# # RUN mkdir /qpOASES/build
-# WORKDIR /solvers/qpOASES/build
-# RUN cmake ..
-# RUN make -j$(nproc)
-# RUN make install
-
-### Get ProxQP ###
-# WORKDIR /solvers
-# RUN git clone https://github.com/Simple-Robotics/proxsuite.git --recursive
-# WORKDIR /solvers/proxsuite/build
-# RUN cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-# RUN make -j$(nproc)
-# RUN make install
-
 ### Get CasADi ###
 WORKDIR /
 RUN git clone https://github.com/casadi/casadi.git
 WORKDIR /casadi
 RUN git checkout nightly-fatropv1 || true
 
-# add hpipm printing patch
+# add casadi printing patch
+COPY patches/ /tmp/patches/
 RUN git apply /tmp/patches/casadi.patch
 
 # Create build directory
@@ -144,10 +93,10 @@ RUN cmake ..  \
     -DWITH_SLEQP=OFF \
     -DWITH_DAQP=ON \
     -DWITH_BUILD_DAQP=ON \
-    -DWITH_IPOPT=OFF \
-    -DWITH_BUILD_IPOPT=OFF \
-    -DWITH_BUILD_MUMPS=OFF \
-    -DWITH_BUILD_METIS=OFF \
+    -DWITH_IPOPT=ON \
+    -DWITH_BUILD_IPOPT=ON \
+    -DWITH_BUILD_MUMPS=ON \
+    -DWITH_BUILD_METIS=ON \
     -DCMAKE_PREFIX_PATH=/usr/local/cmake \
     -DCMAKE_BUILD_TYPE=Release
 

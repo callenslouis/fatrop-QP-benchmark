@@ -1,13 +1,36 @@
 import yaml
 import os
+import sys
+import contextlib
 import pandas as pd
 
 from .solver_base import *
 
+@contextlib.contextmanager
+def suppress_output():
+    """Redirect stdout/stderr at the OS file-descriptor level, so native
+    C/C++ library output (IPOPT, HPIPM, qpOASES, ...) is silenced too,
+    not just Python-level prints."""
+    stdout_fd = sys.stdout.fileno()
+    stderr_fd = sys.stderr.fileno()
+    saved_stdout_fd = os.dup(stdout_fd)
+    saved_stderr_fd = os.dup(stderr_fd)
+    with open(os.devnull, 'wb') as devnull:
+        os.dup2(devnull.fileno(), stdout_fd)
+        os.dup2(devnull.fileno(), stderr_fd)
+        try:
+            yield
+        finally:
+            os.dup2(saved_stdout_fd, stdout_fd)
+            os.dup2(saved_stderr_fd, stderr_fd)
+            os.close(saved_stdout_fd)
+            os.close(saved_stderr_fd)
+
 class SolverSuite:
-    def __init__(self, solvers):
+    def __init__(self, solvers, silent=False):
         self.solver_names = solvers
         self.solvers = {}
+        self.silent = silent
         
         # load meta data
         meta_path = os.path.join(os.path.dirname(__file__), 'solver_meta.yaml')
@@ -32,8 +55,13 @@ class SolverSuite:
                     
         
     def solve(self, opti_generator):
-        for solver_name, solver_obj in self.solvers.items():
-            solver_obj.solve(opti_generator)
+        if self.silent:
+            with suppress_output():
+                for solver_name, solver_obj in self.solvers.items():
+                    solver_obj.solve(opti_generator)
+        else:
+            for solver_name, solver_obj in self.solvers.items():
+                solver_obj.solve(opti_generator)
             
     def print_summary(self):
         data = {

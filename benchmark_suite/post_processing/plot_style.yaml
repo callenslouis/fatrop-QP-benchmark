@@ -20,6 +20,8 @@ families:
   clarabel: "#8c564b"
   qpoases: "#e377c2"
   daqp: "#7f7f7f"
+  proxqp: "darkred"
+  ipopt: "black"
 
 linestyle_map:
   qp: dashed
