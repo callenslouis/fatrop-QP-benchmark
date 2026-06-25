@@ -185,6 +185,7 @@ class AcadosSolver(SolverBase):
             self.t_total = solver.get_stats("time_tot")
             self.x_sol = self.assemble_solution_vector(solver.get_iterate().x,
                                                        solver.get_iterate().u)
+            self.obj_val = opti_generator.get_obj_val(self.x_sol)
                         
             if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
                 self.err_msg = self.return_status

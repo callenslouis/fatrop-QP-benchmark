@@ -8,11 +8,11 @@ og.generate_acados()
 SILENT = 0
 
 # suite = SolverSuite(['hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full'])
-suite = SolverSuite(['ipopt', 'fatrop', 'fatrop-qp'])
+# suite = SolverSuite(['ipopt', 'fatrop', 'fatrop-qp'])
 # suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp'])
 # suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp', 'qrqp', 'daqp'])
 
-# suite = SolverSuite(['fatrop', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 'daqp', 'hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full', 'hpipm-robust-none', 'hpipm-robust-partial', 'hpipm-robust-full', 'hpipm-balance-none', 'hpipm-balance-partial', 'hpipm-balance-full'])
+suite = SolverSuite(['fatrop', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 'daqp', 'hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full', 'hpipm-robust-none', 'hpipm-robust-partial', 'hpipm-robust-full', 'hpipm-balance-none', 'hpipm-balance-partial', 'hpipm-balance-full'])
 
 suite.silent = SILENT
 logger = Logger()
@@ -23,7 +23,7 @@ def loop_body(og, suite, logger):
     suite.solve(og)
     logger.log(suite)
 
-nb_problems = 5
+nb_problems = 1
 if SILENT:
     for _ in tqdm(range(nb_problems)):
         loop_body(og, suite, logger)

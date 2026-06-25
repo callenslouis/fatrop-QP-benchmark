@@ -126,6 +126,23 @@ class OptiGenerator():
         
         self.opti.minimize(x1)
         
+        # update sampler (used by acados solvers)
+        self.sampler.nx = [1, 1]
+        self.sampler.nu = [1, 0]
+        self.sampler.ng_eq = [1, 0]
+        self.sampler.ng_ineq = [1, 0]
+        self.sampler.N = 1
+        self.sampler.reset_matrices()
+        self.sampler.sample_feasible_matrices() # update matrices with these dimensions
+        self.sampler.dynamics_matrix[0] = np.array([[1, 1]])
+        self.sampler.eq_constr_matrix[0] = np.array([[1, 0]])
+        self.sampler.eq_constr_vec[0] = np.array([0])
+        
+        self.sampler.quadratic_cost[0] = np.array([[0, 0], [0, 0]])
+        self.sampler.quadratic_cost[1] = np.array([[0]])
+        self.sampler.linear_cost[0] = np.array([0, 0])
+        self.sampler.linear_cost[1] = np.array([1])
+        
         self.generated = True
         
     def generate_simple_example(self):
@@ -162,7 +179,7 @@ class OptiGenerator():
             self.sampler.dynamics_matrix[k][:nx, nx:2*nx] = np.identity(nx)
             
             if k % 5 == 0:
-                self.opti.subject_to(xx[k] == np.arange(nx)*path_constraint_sign)
+                self.opti.subject_to(xx[k] - np.arange(nx)*path_constraint_sign == 0)
                 lbg = np.append(lbg, np.zeros((nx,1)))
                 ubg = np.append(ubg, np.zeros((nx,1)))
                 self.sampler.eq_constr_matrix[k] = np.zeros((nx, nx + nx))
