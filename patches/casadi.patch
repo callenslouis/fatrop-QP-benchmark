@@ -1,5 +1,5 @@
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
-index 0b9d0eb83..67e3d62b6 100644
+index 0b9d0eb83..e629e255b 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 +++ b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 @@ -98,6 +98,8 @@ namespace casadi {
@@ -11,7 +11,78 @@ index 0b9d0eb83..67e3d62b6 100644
        } else if (op.first=="structure_detection") {
          std::string v = op.second;
          if (v=="auto") {
-@@ -1059,7 +1061,6 @@ casadi_int i, column;
+@@ -680,7 +682,7 @@ casadi_int i, column;
+     FatropUserData* data = static_cast<FatropUserData*>(user_data);
+     auto m = data->mem;
+     const auto& solver = *data->solver;
+-    casadi_assert_dev(*objective_scale==1);
++    // casadi_assert_dev(*objective_scale==1);
+ 
+     auto d = &m->d;
+     auto p = d->prob;
+@@ -694,6 +696,9 @@ casadi_int i, column;
+       d->RSQ+p->RSQ_offsets[k]+p->nx[k], n, res, 0, p->nu[k]);
+     blasfeo_pack_dmat(p->nx[k], p->nu[k],
+       d->RSQ+p->RSQ_offsets[k]+p->nx[k]*n, n, res, p->nu[k], 0);
++    // The blocks just packed are the (unscaled) objective Hessian;
++    // scale them in-place so they match the scaled objective.
++    blasfeo_dgesc(n, n, *objective_scale, res, 0, 0);
+ 
+     blasfeo_pack_dmat(1, p->nx[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r),
+       1, res, p->nu[k]+p->nx[k], p->nu[k]);
+@@ -711,6 +716,11 @@ casadi_int i, column;
+       1, &r, p->nu[k]);
+     blasfeo_pack_dvec(p->nu[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r+p->nx[k]),
+       1, &r, 0);
++    // r so far holds only the (unscaled) objective gradient; scale it so that,
++    // together with the now-scaled Hessian used below, it forms the scaled
++    // objective contribution to the Lagrangian gradient. Constraint
++    // contributions (added below via lam_dyn/lam_g/lam_g_ineq) must stay unscaled.
++    blasfeo_dvecsc(p->nx[k]+p->nu[k], *objective_scale, &r, 0);
+ 
+     blasfeo_dgemv_n(n, n, 1.0, res, 0, 0,
+       &v, 0,
+@@ -870,7 +880,7 @@ casadi_int i, column;
+     FatropUserData* data = static_cast<FatropUserData*>(user_data);
+     auto m = data->mem;
+     *res = 0.0;
+-    casadi_assert_dev(*objective_scale==1);
++    // casadi_assert_dev(*objective_scale==1);
+     auto d = &m->d;
+     auto p = d->prob;
+     casadi_qp_data<double>* d_qp = d->qp;
+@@ -903,6 +913,10 @@ casadi_int i, column;
+       1.0, &r, 0,
+       &r, 0);
+ 
++    // r = H*v + g is the (unscaled) objective gradient; eval_rq has no
++    // constraint terms to keep unscaled, so scale the whole result.
++    blasfeo_dvecsc(n, *objective_scale, &r, 0);
++
+     blasfeo_unpack_dvec(n, &r, 0, res, 1);
+ 
+     blasfeo_free_dmat(&RSQrqtk);
+@@ -923,7 +937,7 @@ casadi_int i, column;
+     FatropUserData* data = static_cast<FatropUserData*>(user_data);
+     auto m = data->mem;
+     *res = 0.0;
+-    casadi_assert_dev(*objective_scale==1);
++    // casadi_assert_dev(*objective_scale==1);
+     auto d = &m->d;
+     auto p = d->prob;
+     casadi_qp_data<double>* d_qp = d->qp;
+@@ -965,7 +979,9 @@ casadi_int i, column;
+     blasfeo_free_dmat(&RSQrqtk);
+     blasfeo_free_dvec(&v);
+     blasfeo_free_dvec(&r);
+-    *res = obj;
++    // obj = 0.5*v'*H*v + g'*v is the full (unscaled) objective value here;
++    // scale it as a whole to account for objective_scale.
++    *res = (*objective_scale) * obj;
+ 
+     return 0;
+ 
+@@ -1059,7 +1075,6 @@ casadi_int i, column;
    solve(const double** arg, double** res, casadi_int* iw, double* w, void* mem) const {
      auto m = static_cast<FatropConicMemory*>(mem);
  
@@ -19,7 +90,7 @@ index 0b9d0eb83..67e3d62b6 100644
      casadi_fatrop_conic_solve(&m->d, arg, res, iw, w);
  
      // Statistics
-@@ -1101,13 +1102,35 @@ casadi_int i, column;
+@@ -1101,13 +1116,35 @@ casadi_int i, column;
  
      uout() << "ocp_interface" << ocp_interface.get_horizon_length << std::endl;
  
@@ -58,7 +129,7 @@ index 0b9d0eb83..67e3d62b6 100644
  
      if (ret) {
        m->d_qp.success = false;
-@@ -1137,7 +1160,7 @@ casadi_int i, column;
+@@ -1137,12 +1174,15 @@ casadi_int i, column;
        offset_casadi += p->nx[k]+p->nu[k];
      }
  
@@ -67,6 +138,14 @@ index 0b9d0eb83..67e3d62b6 100644
  
      m->d_qp.success = true;
      m->d_qp.unified_return_status = SOLVER_RET_SUCCESS;
+     m->d.return_status = "solved";
+ 
++    const FatropOcpCStats* stats = fatrop_ocp_c_get_stats(s);
++    m->d.iter_count = stats->iterations_count;
++
+     std::vector<double> dualv(nx_+na_);
+     blasfeo_unpack_dvec(nx_+na_, const_cast<blasfeo_dvec*>(dual), 0, get_ptr(dualv), 1);
+ 
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.hpp b/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
 index b5a1776e4..cd540c898 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
