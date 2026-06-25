@@ -29,10 +29,19 @@ class OptiGenerator():
             self.config = yaml.safe_load(f)
             
         self.dummy_mode = self.config['dummy_mode']
+        self.simple_problem = self.config['simple_problem']
+        
+    def get_obj_val(self, x_sol):
+        assert self.generated
+        tmp = Function('tmp', [self.opti.x], [self.opti.f])
+        return tmp(x_sol).full().flatten()[0]
     
     def generate(self):
         self.sampler.sample()
         if self.dummy_mode:
+            self.generate_dummy_example()
+            return
+        elif self.simple_problem:
             self.generate_simple_example()
             return
             
@@ -101,7 +110,7 @@ class OptiGenerator():
         
         self.generated = True
         
-    def generate_simple_example(self):
+    def generate_dummy_example(self):
         self.opti = Opti()
         
         x0 = self.opti.variable()
@@ -119,6 +128,58 @@ class OptiGenerator():
         
         self.generated = True
         
+    def generate_simple_example(self):
+        self.opti = Opti()
+        
+        # define variables
+        N = self.sampler.N
+        xx = []
+        uu = []
+        nx = self.sampler.nx[0]
+        
+        # update sampler to fit this structure (used by acados solvers)
+        self.sampler.nu = self.sampler.nx.copy(); self.sampler.nu[-1] = 0
+        self.sampler.ng_eq = 0*self.sampler.ng_eq
+        self.sampler.ng_ineq = 0*self.sampler.ng_ineq
+        self.sampler.reset_matrices()
+        self.sampler.sample_feasible_matrices() # update matrices with these dimensions
+        
+        for k in range(N):
+            xx.append(self.opti.variable(nx,1))
+            uu.append(self.opti.variable(nx,1))
+        xx.append(self.opti.variable(nx,1))
+
+        # define constraints and objective
+        lbg = []
+        ubg = []
+        path_constraint_sign = 1
+        for k in range(N):
+            self.opti.subject_to(xx[k+1] == xx[k] + uu[k])
+            lbg = np.append(lbg, np.zeros((nx,1)))
+            ubg = np.append(ubg, np.zeros((nx,1)))
+            self.sampler.dynamics_matrix[k] = np.zeros((nx, nx + nx))
+            self.sampler.dynamics_matrix[k][:nx, :nx] = np.identity(nx)
+            self.sampler.dynamics_matrix[k][:nx, nx:2*nx] = np.identity(nx)
+            
+            if k % 5 == 0:
+                self.opti.subject_to(xx[k] == np.arange(nx)*path_constraint_sign)
+                lbg = np.append(lbg, np.zeros((nx,1)))
+                ubg = np.append(ubg, np.zeros((nx,1)))
+                self.sampler.eq_constr_matrix[k] = np.zeros((nx, nx + nx))
+                self.sampler.eq_constr_matrix[k][:nx, :nx] = np.identity(nx)
+                self.sampler.eq_constr_vec[k] = np.array([np.arange(nx)*path_constraint_sign]).T
+                self.sampler.ng_eq[k] = nx
+                
+                path_constraint_sign = -path_constraint_sign
+                
+            self.sampler.quadratic_cost[k] = np.zeros((2*nx, 2*nx))
+            self.sampler.quadratic_cost[k][nx:2*nx,nx:2*nx] = np.identity(nx)
+            self.sampler.linear_cost[k] = np.zeros((1, 2*nx))
+                
+        self.opti.minimize(sumsqr(hcat(uu)))
+        self.lbg = lbg
+        self.ubg = ubg
+        self.generated = True
 
     def generate_acados(self):
         """

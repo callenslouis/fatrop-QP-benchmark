@@ -15,6 +15,10 @@ class DimensionSampler():
         self.fixed_size = self.config['fixed_size']
             
     def reset(self):
+        self.reset_dimensions()
+        self.reset_matrices()
+            
+    def reset_dimensions(self):
         # problem dimensions
         self.N = 0
         self.nx = np.array([])
@@ -22,6 +26,7 @@ class DimensionSampler():
         self.ng_eq = np.array([])
         self.ng_ineq = np.array([])
         
+    def reset_matrices(self):
         # inequality constraint bounds
         self.lb = []
         self.ub = []
@@ -78,6 +83,13 @@ class DimensionSampler():
             
         if not self.sizes_sanity_check():
             self.sample_sizes() # try again
+            return
+            
+        # print(f"nx: {self.nx[0]}")
+        # print(f"nu: {self.nu[0]}")
+        # print(f"N:  {self.N}")
+        # print(f"nb_x_vars: {np.sum(self.nx)}")
+        # print(f"nb_u_vars: {np.sum(self.nu)}")
             
     def sizes_sanity_check(self):
         total_nb_constraints = np.sum(self.ng_eq) + \
@@ -142,6 +154,10 @@ class DimensionSampler():
                     self.get_random_matrix(1, self.nx[k]+self.nu[k]))
             
     def sample_feasible_matrices(self):
+        # reset
+        self.dynamics_matrix = []
+        self.eq_constr_matrix = []
+        
         # sample initial state and controls
         self.x.append(self.get_random_vector(self.nx[0]))
 
@@ -219,15 +235,13 @@ class DimensionSampler():
         max_val = kwargs.get('max_val', 1)
         positive_definite = kwargs.get('pos_def', False)
         
-        
         result = min_val + (max_val - min_val)*np.random.random((m, n))
-        
         if positive_definite:
             assert m == n
             result = result.T @ result
             
-            eigen_values, eigen_vectors = np.linalg.eig(result)
-            assert min(eigen_values) > 0
+            eigen_values, _ = np.linalg.eig(result)
+            assert len(eigen_values) == 0 or min(eigen_values) > 0
         
         return result
     

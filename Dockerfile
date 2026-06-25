@@ -145,3 +145,6 @@ ENV LD_LIBRARY_PATH=/solvers/acados/lib:$LD_LIBRARY_PATH
 WORKDIR /
 RUN pip install matplotlib numpy scipy pyyaml pandas zstandard
 
+# Get Claude code
+RUN curl -fsSL https://claude.ai/install.sh | bash
+RUN export PATH="$HOME/.local/bin:$PATH"

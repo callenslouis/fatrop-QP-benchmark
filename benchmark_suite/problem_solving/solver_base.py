@@ -91,7 +91,7 @@ class QpsolSolver(SolverBase):
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
         self.x_sol = x_sol
-        self.obj_val = r['f'].full().flatten()[0]
+        self.obj_val = opti_generator.get_obj_val(self.x_sol)
         
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
@@ -123,6 +123,8 @@ class NlpsolSolver(SolverBase):
             self.err_msg = str(e)
             return
         x_sol = r['x'].full().flatten()
+        self.x_sol = x_sol
+        self.obj_val = opti_generator.get_obj_val(self.x_sol)
 
         stats = S.stats()
         self.nb_iter = stats['iter_count']
@@ -132,7 +134,6 @@ class NlpsolSolver(SolverBase):
             self.t_total = None
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
-        self.x_sol = x_sol
         
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
@@ -182,14 +183,22 @@ class AcadosSolver(SolverBase):
             self.return_status = 'SOLVER_RET_SUCCESS'
             self.nb_iter = solver.get_stats("iter")
             self.t_total = solver.get_stats("time_tot")
-            self.x_sol = solver.get_iterate().x
-            
+            self.x_sol = self.assemble_solution_vector(solver.get_iterate().x,
+                                                       solver.get_iterate().u)
+                        
             if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
                 self.err_msg = self.return_status
         except Exception as e:
             print(f"Acados Solver failed! (error: {e})")
             self.err_msg = str(e)
-
+    
+    def assemble_solution_vector(self, x, u):
+        result = np.array([])
+        for i in range(len(x)):
+            result = np.append(result, np.array(x[i]))
+            if i < len(u):
+                result = np.append(result, np.array(u[i]))
+        return result
     
 # class FatropSolver(OptiSolver):
 #     def __init__(self):

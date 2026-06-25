@@ -1,4 +1,5 @@
 dummy_mode: False
+simple_problem: True
 fixed_size: True
 
 lower_bounds:
@@ -14,8 +15,8 @@ upper_bounds:
   N: 20
   nx: 10
   nu: 5
-  ng_eq: 5
-  ng_ineq: 5
+  ng_eq: 1
+  ng_ineq: 1
   lb: -1
   ub: 10
 
