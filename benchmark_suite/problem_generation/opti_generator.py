@@ -55,8 +55,7 @@ class OptiGenerator():
         for k in range(N):
             xx.append(self.opti.variable(self.sampler.nx[k]))
             uu.append(self.opti.variable(self.sampler.nu[k]))
-            # ww.append(vertcat(xx[k], uu[k]))
-            ww.append(vertcat(uu[k], xx[k]))
+            ww.append(vertcat(xx[k], uu[k]))
             
         xx.append(self.opti.variable(self.sampler.nx[N]))
         assert self.sampler.nu[N] == 0
