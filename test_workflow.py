@@ -5,14 +5,11 @@ og = OptiGenerator()
 og.generate()
 og.generate_acados()
 
-SILENT = 0
+nb_problems = 100
+SILENT = True if nb_problems > 10 else 0
 
-# suite = SolverSuite(['hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full'])
-# suite = SolverSuite(['ipopt', 'fatrop', 'fatrop-qp'])
-# suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp'])
-# suite = SolverSuite(['fatrop', 'fatrop-qp', 'hpipm-fast', 'hpipm-balance', 'hpipm-robust', 'qpoases', 'proxqp', 'osqp', 'qrqp', 'daqp'])
-
-suite = SolverSuite(['fatrop', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'clarabel', 'daqp', 'hpipm-fast-none', 'hpipm-fast-partial', 'hpipm-fast-full', 'hpipm-robust-none', 'hpipm-robust-partial', 'hpipm-robust-full', 'hpipm-balance-none', 'hpipm-balance-partial', 'hpipm-balance-full'])
+suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
+suite.add_hpipm_variants()
 
 suite.silent = SILENT
 logger = Logger()
@@ -23,7 +20,6 @@ def loop_body(og, suite, logger):
     suite.solve(og)
     logger.log(suite)
 
-nb_problems = 1
 if SILENT:
     for _ in tqdm(range(nb_problems)):
         loop_body(og, suite, logger)
@@ -35,6 +31,9 @@ else:
 
 logger.print_summary()
 logger.print_all_error_messages()
-# plot_time_profile(logger)
-plot_time_profile(logger, time_field='t_total', show=True)
-# plot_time_profile(logger, time_field='t_solver_func_call')
+
+if nb_problems > 1:
+    plot_time_profile(logger, time_field='t_total', show=True)
+    # plot_time_profile(logger, time_field='t_solver_func_call')
+    plot_rel_error_distribution(logger, solvers=None, show=True)
+    # plot_rel_error_distribution(logger, solvers=['fatrop', 'ipopt'], show=True)

@@ -28,6 +28,7 @@ linestyle_map:
   partial: dashed
   full: solid
   none: dotted
+  opti: dotted
 
 default_color: "#333333"
 default_linestyle: solid

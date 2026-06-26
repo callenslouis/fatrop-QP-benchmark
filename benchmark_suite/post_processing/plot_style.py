@@ -39,7 +39,7 @@ def get_solver_styles(solver_names, config=None):
     family, the remaining name tokens - minus any tokens listed in
     config['linestyle_map'] (e.g. condensing variants) - define a "mode";
     distinct modes get distinct shades of the family's base color, so e.g.
-    hpipm-fast-partial and hpipm-fast-full share a shade while hpipm-robust-*
+    hpipm-speed-partial and hpipm-speed-full share a shade while hpipm-robust-*
     gets a different one. linestyle_map tokens set the linestyle directly
     (e.g. 'partial' -> dashed), independent of color. Explicit per-solver
     entries in config['overrides'] take precedence over all of the above.

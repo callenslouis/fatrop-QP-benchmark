@@ -1,5 +1,5 @@
-dummy_mode: True
-simple_problem: True
+dummy_mode: False
+simple_problem: False
 fixed_size: True
 
 lower_bounds:

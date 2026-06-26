@@ -137,6 +137,9 @@ class OptiGenerator():
         self.sampler.dynamics_matrix[0] = np.array([[1, 1]])
         self.sampler.eq_constr_matrix[0] = np.array([[1, 0]])
         self.sampler.eq_constr_vec[0] = np.array([0])
+        self.sampler.ineq_constr_matrix[0] = np.array([[0, 1]])
+        self.sampler.lb[0] = np.array([-1])
+        self.sampler.ub[0] = np.array([1])
         
         self.sampler.quadratic_cost[0] = np.array([[0, 0], [0, 0]])
         self.sampler.quadratic_cost[1] = np.array([[0]])
@@ -147,6 +150,14 @@ class OptiGenerator():
         
     def generate_simple_example(self):
         self.opti = Opti()
+        
+        # debugging
+        # self.sampler.reset()
+        # self.sampler.N = 4
+        # self.sampler.nx = np.array([2, 2, 2, 2, 2], dtype=np.int64)
+        # self.sampler.nu = self.sampler.nx.copy()
+        # self.sampler.ng_eq = np.array([0, 0, 0, 0, 0], dtype=np.int64)
+        # self.sampler.ng_ineq = np.array([0, 0, 0, 0, 0], dtype=np.int64)
         
         # define variables
         N = self.sampler.N
@@ -170,15 +181,16 @@ class OptiGenerator():
         lbg = []
         ubg = []
         path_constraint_sign = 1
-        for k in range(N):
-            self.opti.subject_to(xx[k+1] == xx[k] + uu[k])
-            lbg = np.append(lbg, np.zeros((nx,1)))
-            ubg = np.append(ubg, np.zeros((nx,1)))
-            self.sampler.dynamics_matrix[k] = np.zeros((nx, nx + nx))
-            self.sampler.dynamics_matrix[k][:nx, :nx] = np.identity(nx)
-            self.sampler.dynamics_matrix[k][:nx, nx:2*nx] = np.identity(nx)
+        for k in range(N+1):
+            if k < N:
+                self.opti.subject_to(xx[k+1] == xx[k] + uu[k])
+                lbg = np.append(lbg, np.zeros((nx,1)))
+                ubg = np.append(ubg, np.zeros((nx,1)))
+                self.sampler.dynamics_matrix[k] = np.zeros((nx, nx + nx))
+                self.sampler.dynamics_matrix[k][:nx, :nx] = np.identity(nx)
+                self.sampler.dynamics_matrix[k][:nx, nx:2*nx] = np.identity(nx)
             
-            if k % 5 == 0:
+            if k % 2 == 0:
                 self.opti.subject_to(xx[k] - np.arange(nx)*path_constraint_sign == 0)
                 lbg = np.append(lbg, np.zeros((nx,1)))
                 ubg = np.append(ubg, np.zeros((nx,1)))
@@ -316,7 +328,7 @@ class OptiGenerator():
         qp.q_terminal = q_N
         
         # Set initial state
-        qp.x0 = self.sampler.x[0].flatten()
+        # qp.x0 = self.sampler.x[0].flatten()
         
         self.ocp_acados = qp
         self.generated = True

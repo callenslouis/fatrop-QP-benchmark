@@ -1,60 +1,69 @@
 casadi_interface_type:
   default: 'qpsol'
   ipopt: 'opti'
+  fatrop-opti: 'opti'
   fatrop: 'qpsol'
   fatrop-qp: 'qpsol'
-  hpipm-fast-none: 'acados'
-  hpipm-fast-partial: 'acados'
-  hpipm-fast-full: 'acados'
+  hpipm-speed-none: 'acados'
+  hpipm-speed-partial: 'acados'
+  hpipm-speed-full: 'acados'
   hpipm-robust-none: 'acados'
   hpipm-robust-partial: 'acados'
   hpipm-robust-full: 'acados'
   hpipm-balance-none: 'acados'
   hpipm-balance-partial: 'acados'
   hpipm-balance-full: 'acados'
-  hpipm-fast: 'qpsol'
+  hpipm-speed: 'qpsol'
   hpipm-robust: 'qpsol'
   hpipm-balance: 'qpsol'
 
 casadi_plugin_name:
+  fatrop-opti: 'fatrop'
   fatrop-qp: 'fatrop'
-  hpipm-fast-none: 'hpipm'
-  hpipm-fast-partial: 'hpipm'
-  hpipm-fast-full: 'hpipm'
+  hpipm-speed-none: 'hpipm'
+  hpipm-speed-partial: 'hpipm'
+  hpipm-speed-full: 'hpipm'
   hpipm-robust-none: 'hpipm'
   hpipm-robust-partial: 'hpipm'
   hpipm-robust-full: 'hpipm'
   hpipm-balance-none: 'hpipm'
   hpipm-balance-partial: 'hpipm'
   hpipm-balance-full: 'hpipm'
-  hpipm-fast: 'hpipm'
+  hpipm-speed: 'hpipm'
   hpipm-robust: 'hpipm'
   hpipm-balance: 'hpipm'
 
 solver_opts:
-  ipopt: {'print_level':0}
-  fatrop: {'print_level':0}
-  # fatrop-qp: {'qp':True, 'print_level':0}
-  fatrop-qp: {'print_level':0, 'qp':True}
-  hpipm-fast-none: {'mode':'speed', 'condensing':'none'}
-  hpipm-fast-partial: {'mode':'speed', 'condensing':'partial'}
-  hpipm-fast-full: {'mode':'speed', 'condensing':'full'}
-  hpipm-robust-none: {'mode':'robust', 'condensing':'none'}
-  hpipm-robust-partial: {'mode':'robust', 'condensing':'partial'}
-  hpipm-robust-full: {'mode':'robust', 'condensing':'full'}
-  hpipm-balance-none: {'mode':'balance', 'condensing':'none'}
-  hpipm-balance-partial: {'mode':'balance', 'condensing':'partial'}
-  hpipm-balance-full: {'mode':'balance', 'condensing':'full'}
-  hpipm-fast: {'mode':'speed'}
-  hpipm-robust: {'mode':'robust'}
-  hpipm-balance: {'mode':'balance'}
-  osqp: {'verbose':False}
-  clarabel: {'print_level':0}
+  fatrop: {'print_level':0, 'tol':1.0e-7}
+  fatrop-opti: {'print_level':0, 'tol':1.0e-7}
+  fatrop-qp: {'print_level':0, 'qp':True, 'tol':1.0e-7}
+  hpipm-speed-none: {'mode':'speed', 'condensing':'none', 'tolerance':1e-7}
+  hpipm-speed-partial: {'mode':'speed', 'condensing':'partial', 'tolerance':1e-7}
+  hpipm-speed-full: {'mode':'speed', 'condensing':'full', 'tolerance':1e-7}
+  hpipm-robust-none: {'mode':'robust', 'condensing':'none', 'tolerance':1e-7}
+  hpipm-robust-partial: {'mode':'robust', 'condensing':'partial', 'tolerance':1e-7}
+  hpipm-robust-full: {'mode':'robust', 'condensing':'full', 'tolerance':1e-7}
+  hpipm-balance-none: {'mode':'balance', 'condensing':'none', 'tolerance':1e-7}
+  hpipm-balance-partial: {'mode':'balance', 'condensing':'partial', 'tolerance':1e-7}
+  hpipm-balance-full: {'mode':'balance', 'condensing':'full', 'tolerance':1e-7}
+  hpipm-speed: {'mode':'speed', 'tolerance':1e-7}
+  hpipm-robust: {'mode':'robust', 'tolerance':1e-7}
+  hpipm-balance: {'mode':'balance', 'tolerance':1e-7}
+  osqp: {'verbose':False, 'eps_rel':1.0e-7}
+  clarabel: {'print_level':0, 'tolerance':1e-7}
+  ipopt: {
+    'print_level':0,
+    'tol':1.0e-7,
+    'hessian_constant': 'yes',
+    'jac_d_constant': 'yes',
+    'jac_c_constant': 'yes'
+  }
 
 extra_casadi_opts:
   qpoases: {'printLevel':'none'}
+  fatrop-opti: {'structure_detection':'auto'}
   fatrop: {'structure_detection':'auto'}
   fatrop-qp: {'structure_detection':'auto'}
-  hpipm-fast: {'verbose':False}
+  hpipm-speed: {'verbose':False}
   hpipm-balance: {'verbose':False}
   hpipm-robust: {'verbose':False}

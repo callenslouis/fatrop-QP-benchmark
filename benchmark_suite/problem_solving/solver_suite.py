@@ -28,7 +28,7 @@ def suppress_output():
 
 class SolverSuite:
     def __init__(self, solvers, silent=False):
-        self.solver_names = solvers
+        self.solver_names = []
         self.solvers = {}
         self.silent = silent
         
@@ -36,9 +36,16 @@ class SolverSuite:
         meta_path = os.path.join(os.path.dirname(__file__), 'solver_meta.yaml')
         with open(meta_path) as f:
             self.solver_meta = yaml.safe_load(f)
-        
+    
+        self.add_solvers(solvers)
+                    
+    def add_solvers(self, solvers):
         default_interface_type = self.solver_meta['casadi_interface_type']['default']        
         for name in solvers:
+            if name in self.solver_names:
+                print(f"Warning: already added solver {name}. Skipping second entry")
+            
+            self.solver_names.append(name)
             plugin_name = self.solver_meta['casadi_plugin_name'].get(name, name)
             solver_opts = self.solver_meta['solver_opts'].get(name, {})
             extra_casadi_opts = self.solver_meta['extra_casadi_opts'].get(name, {})
@@ -52,7 +59,14 @@ class SolverSuite:
                 self.solvers[name] = AcadosSolver(plugin_name, solver_opts, extra_casadi_opts)
             else:
                 self.solvers[name] = OptiSolver(plugin_name, solver_opts, extra_casadi_opts)
-                    
+                
+    def add_hpipm_variants(self, modes=['speed', 'robust', 'balance'], 
+                           condensing=['none', 'full', 'partial']):
+        hpipm_solvers = []
+        for m in modes:
+            for c in condensing:
+                hpipm_solvers.append(f'hpipm-{m}-{c}')
+        self.add_solvers(hpipm_solvers)
         
     def solve(self, opti_generator):
         if self.silent:
@@ -63,8 +77,8 @@ class SolverSuite:
             for solver_name, solver_obj in self.solvers.items():
                 solver_obj.solve(opti_generator)
                 
-            for solver_name, solver_obj in self.solvers.items():
-                print(solver_name, solver_obj.x_sol, solver_obj.obj_val)
+            # for solver_name, solver_obj in self.solvers.items():
+            #     print(solver_name, solver_obj.x_sol, solver_obj.obj_val)
             
     def print_summary(self):
         data = {
