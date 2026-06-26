@@ -51,45 +51,48 @@ class DimensionSampler():
         # self.sample_matrices()
         self.sample_feasible_matrices()
            
+    def _randint_safe(self, low, high):
+        """Like np.random.randint(low, high) but returns low when low == high."""
+        low = np.asarray(low)
+        high = np.asarray(high)
+        equal = low >= high
+        result = np.where(equal, low, np.random.randint(low, np.maximum(high, low + 1)))
+        return result if result.ndim > 0 else int(result)
+
     def sample_sizes(self):
         self.N = random.randint(self.config['lower_bounds']['N'], self.config['upper_bounds']['N'])
         if self.fixed_size:
-            self.nx = np.random.randint([self.config['lower_bounds']['nx']], 
+            self.nx = self._randint_safe([self.config['lower_bounds']['nx']], 
                                 [self.config['upper_bounds']['nx']])*np.ones(self.N+1, dtype=np.int64)
-            self.nu = np.random.randint([self.config['lower_bounds']['nu']], 
+            self.nu = self._randint_safe([self.config['lower_bounds']['nu']], 
                                 [self.config['upper_bounds']['nu']])*np.ones(self.N+1, dtype=np.int64)
             self.nu[self.N] = 0
             
             max_ng_eq = min(self.config['upper_bounds']['ng_eq'], self.nx[0]*0 + self.nu[0])
-            self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']], 
-                                           max_ng_eq+1)*np.ones(self.N+1, dtype=np.int64)
-            self.ng_eq[self.N] = np.random.randint([self.config['lower_bounds']['ng_eq']], self.nx[self.N])
+            self.ng_eq = self._randint_safe([self.config['lower_bounds']['ng_eq']],
+                                           max_ng_eq)*np.ones(self.N+1, dtype=np.int64)
+            self.ng_eq[self.N] = self._randint_safe([self.config['lower_bounds']['ng_eq']], 
+                                                    min(self.config['upper_bounds']['ng_eq'], self.nx[self.N]))
             
-            self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']], 
+            self.ng_ineq = self._randint_safe([self.config['lower_bounds']['ng_ineq']], 
                                         [self.config['upper_bounds']['ng_ineq']])*np.ones(self.N+1, dtype=np.int64)
         else:
-            self.nx = np.random.randint([self.config['lower_bounds']['nx']]*(self.N+1), 
+            self.nx = self._randint_safe([self.config['lower_bounds']['nx']]*(self.N+1), 
                                 [self.config['upper_bounds']['nx']]*(self.N+1))
-            self.nu = np.random.randint([self.config['lower_bounds']['nu']]*(self.N+1), 
+            self.nu = self._randint_safe([self.config['lower_bounds']['nu']]*(self.N+1), 
                                 [self.config['upper_bounds']['nu']]*(self.N+1))
             self.nu[self.N] = 0
             
             max_ng_eq = np.minimum(np.array([self.config['upper_bounds']['ng_eq']]*(self.N+1)),
                                     0*self.nx + self.nu)
-            self.ng_eq = np.random.randint([self.config['lower_bounds']['ng_eq']]*(self.N+1), 
-                                            max_ng_eq+1)
-            self.ng_ineq = np.random.randint([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
+            self.ng_eq = self._randint_safe([self.config['lower_bounds']['ng_eq']]*(self.N+1),
+                                            max_ng_eq)
+            self.ng_ineq = self._randint_safe([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
                                         [self.config['upper_bounds']['ng_ineq']]*(self.N+1))
             
         if not self.sizes_sanity_check():
             self.sample_sizes() # try again
             return
-            
-        # print(f"nx: {self.nx[0]}")
-        # print(f"nu: {self.nu[0]}")
-        # print(f"N:  {self.N}")
-        # print(f"nb_x_vars: {np.sum(self.nx)}")
-        # print(f"nb_u_vars: {np.sum(self.nu)}")
             
     def sizes_sanity_check(self):
         total_nb_constraints = np.sum(self.ng_eq) + \
@@ -179,7 +182,7 @@ class DimensionSampler():
                 self.get_random_matrix(self.nx[1]+self.nu[1],
                                        self.nx[1]+self.nu[1],
                                        pos_def=True)
-                + 1e4*np.eye(self.nx[1] + self.nu[1], self.nx[1] + self.nu[1]))
+                + 0*1e4*np.eye(self.nx[1] + self.nu[1], self.nx[1] + self.nu[1]))
             shared_linear_cost = self.get_random_matrix(1, self.nx[1]+self.nu[1])
 
         for k in range(self.N+1):
@@ -224,7 +227,7 @@ class DimensionSampler():
                     self.get_random_matrix(self.nx[k]+self.nu[k],
                                            self.nx[k]+self.nu[k],
                                            pos_def=True)
-                    + 1e4*np.eye(self.nx[k] + self.nu[k], self.nx[k] + self.nu[k]))
+                    + 0*1e4*np.eye(self.nx[k] + self.nu[k], self.nx[k] + self.nu[k]))
             self.linear_cost.append(
                 shared_linear_cost if is_shared_stage else
                 self.get_random_matrix(1, self.nx[k]+self.nu[k]))

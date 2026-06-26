@@ -56,7 +56,7 @@ class SolverSuite:
             elif interface_type == 'nlpsol':
                 self.solvers[name] = NlpsolSolver(plugin_name, solver_opts, extra_casadi_opts)
             elif interface_type == 'acados':
-                self.solvers[name] = AcadosSolver(plugin_name, solver_opts, extra_casadi_opts)
+                self.solvers[name] = AcadosSolver(plugin_name, name, solver_opts, extra_casadi_opts)
             else:
                 self.solvers[name] = OptiSolver(plugin_name, solver_opts, extra_casadi_opts)
                 
@@ -77,8 +77,8 @@ class SolverSuite:
             for solver_name, solver_obj in self.solvers.items():
                 solver_obj.solve(opti_generator)
                 
-            # for solver_name, solver_obj in self.solvers.items():
-            #     print(solver_name, solver_obj.x_sol, solver_obj.obj_val)
+            for solver_name, solver_obj in self.solvers.items():
+                print(solver_name, solver_obj.x_sol, solver_obj.obj_val)
             
     def print_summary(self):
         data = {

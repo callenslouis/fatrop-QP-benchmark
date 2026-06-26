@@ -32,8 +32,19 @@ def _kde_in_log_space(data, n_points=300):
     return 10 ** grid, density
 
 
+_FIELD_LABELS = {
+    'rel_err_norm': 'relative solution error  ||x - x_ref|| / ||x_ref||',
+    'rel_obj_diff': 'relative objective error  |f - f_ref| / |f_ref|',
+}
+
+_FIELD_TITLES = {
+    'rel_err_norm': 'Distribution of solution relative error',
+    'rel_obj_diff': 'Distribution of objective relative error',
+}
+
+
 def plot_rel_error_distribution(logger, solvers=None, **kwargs):
-    """Plot the distribution of rel_err_norm across problems for each solver.
+    """Plot the distribution of a relative error metric across problems for each solver.
 
     The KDE is computed in log10 space so the shaded violin area is correctly
     proportioned on the symlog y-axis. Individual problem points are overlaid
@@ -47,6 +58,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     solvers : list[str] | None
         Subset of solver names to include. Defaults to all solvers in the log.
     **kwargs :
+        field        – column to plot: 'rel_err_norm' (default) or 'rel_obj_diff'
         ax           – existing Axes to draw on (creates a new figure if None)
         show         – bool, default True
         save         – bool, default True
@@ -55,6 +67,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
         half_width   – max half-width of violin in axis units (default 0.35)
         jitter       – horizontal jitter width for strip plot (default 0.08)
     """
+    field = kwargs.get('field', 'rel_err_norm')
     ax = kwargs.get('ax', None)
     show = kwargs.get('show', True)
     save = kwargs.get('save', True)
@@ -64,7 +77,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     jitter = kwargs.get('jitter', 0.08)
 
     df = logger.to_dataframe()
-    df_ok = df[df['success'] & df['ref_success'] & df['rel_err_norm'].notna()]
+    df_ok = df[df['success'] & df['ref_success'] & df[field].notna()]
 
     if solvers is not None:
         df_ok = df_ok[df_ok['solver'].isin(solvers)]
@@ -79,13 +92,14 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     styles = get_solver_styles(solver_names, config=style_config)
 
     if ax is None:
-        fig, ax = plt.subplots(figsize=(max(6, len(solver_names) * 1.2), 6))
+        fig, ax = plt.subplots(figsize=(max(6, len(solver_names) * 0.9), 6))
         fig.subplots_adjust(bottom=0.2)
 
     rng = np.random.default_rng(0)
 
     for i, solver_name in enumerate(solver_names):
-        data = df_ok.loc[df_ok['solver'] == solver_name, 'rel_err_norm'].values
+        data = df_ok.loc[df_ok['solver'] == solver_name, field].values
+        print(f"{solver_name} - {len(data)}")
         if len(data) == 0:
             continue
 
@@ -113,13 +127,13 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     ax.set_yscale('symlog', linthresh=linthresh)
     ax.set_xticks(range(len(solver_names)))
     ax.set_xticklabels(solver_names, rotation=30, ha='right')
-    ax.set_ylabel('relative error norm  ||x - x_ref|| / ||x_ref||')
-    ax.set_title('Distribution of solution relative error')
+    ax.set_ylabel(_FIELD_LABELS.get(field, field))
+    ax.set_title(_FIELD_TITLES.get(field, f'Distribution of {field}'))
     ax.grid(True, axis='y', which='both', alpha=0.3)
 
     if save:
         curr_time_string = datetime.now().strftime("%Y_%m_%d_%H:%M:%S")
-        img_name = 'benchmark_suite/output/rel_error_dist_' + curr_time_string
+        img_name = f'benchmark_suite/output/{field}_dist_' + curr_time_string
         plt.savefig(f"{img_name}.png", dpi=300, bbox_inches='tight')
 
     if show:

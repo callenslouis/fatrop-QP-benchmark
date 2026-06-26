@@ -146,11 +146,17 @@ class NlpsolSolver(SolverBase):
             self.err_msg = self.return_status
         
 class AcadosSolver(SolverBase):
-    def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
+    def __init__(self, name, full_name, solver_opts={}, extra_casadi_opts={}):
         super().__init__(name, solver_opts, extra_casadi_opts)
-        self.condensing = solver_opts.get('condensing', 'partial')
+        name_elements = full_name.split('-')
+        assert len(name_elements) == 3 # expect name-mode-condensing
+        assert name_elements[0] == 'hpipm'
+        
+        self.condensing = name_elements[2]
         assert self.condensing in ['none', 'partial', 'full']
-        assert 'hpipm' in name
+        
+        self.mode = name_elements[1]
+        assert self.mode in ['speed', 'robust', 'balance']
         
     def solve(self, opti_generator):
         assert opti_generator.generated
@@ -159,7 +165,7 @@ class AcadosSolver(SolverBase):
         solver_opts = AcadosOcpQpOptions()
 
         # set hpipm mode
-        match self.solver_opts.get('mode', 'balance'):
+        match self.mode:
             case 'speed':
                 solver_opts.hpipm_mode = 'SPEED'
             case 'robust':
@@ -179,6 +185,15 @@ class AcadosSolver(SolverBase):
                 solver_opts.qp_solver_cond_N = opti_generator.sampler.N
             case _:
                 print("Warning: condensing mode not properly set")
+                
+        # set tolerance
+        if 'tolerance' in self.solver_opts:
+            solver_opts.tol_stat = self.solver_opts['tolerance']
+            
+        # set max iter
+        if 'max_iter' in self.solver_opts:
+            solver_opts.qp_solver_iter_max = self.solver_opts['max_iter']
+            solver_opts.iter_max = self.solver_opts['max_iter']
             
         solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
         try:
@@ -186,8 +201,7 @@ class AcadosSolver(SolverBase):
             status = solver.solve()
             stop_time = time.time()
             self.t_solver_func_call = stop_time - start_time
-            self.return_status = status
-            self.return_status = 'SOLVER_RET_SUCCESS'
+            self.return_status = self.status_to_casadi_status(status)
             self.nb_iter = solver.get_stats("iter")
             self.t_total = solver.get_stats("time_tot")
             self.x_sol = self.assemble_solution_vector(solver.get_iterate().x,
@@ -207,6 +221,49 @@ class AcadosSolver(SolverBase):
             if i < len(u):
                 result = np.append(result, np.array(u[i]))
         return result
+    
+    def status_to_casadi_status(self, status):
+        match status:
+            case 0:
+                return 'SOLVER_RET_SUCCESS'
+            case 2: # max iter
+                return 'SOLVER_RET_LIMITED'
+            case 6: # unbounded
+                return 'SOLVER_RET_INFEASIBLE'
+            case 9: # infeasible
+                return 'SOLVER_RET_INFEASIBLE'
+            case -1:
+                return 'SOLVER_RET_UNKNOWN'
+            case _:
+                return self.get_acados_status_string(status)
+        
+    def get_acados_status_string(self, status):
+        match status:
+            case -1: 
+                return "ACADOS_UNKNOWN"
+            case 0: 
+                return "ACADOS_SUCCESS"
+            case 1: 
+                return "ACADOS_NAN_DETECTED"
+            case 2: 
+                return "ACADOS_MAXITER"
+            case 3: 
+                return "ACADOS_MINSTEP"
+            case 4: 
+                return "ACADOS_QP_FAILURE"
+            case 5: 
+                return "ACADOS_READY"
+            case 6: 
+                return "ACADOS_UNBOUNDED"
+            case 7: 
+                return "ACADOS_TIMEOUT"
+            case 8: 
+                return "ACADOS_QPSCALING_BOUNDS_NOT_SATISFIED"
+            case 9: 
+                return "ACADOS_INFEASIBLE"
+        
+        return None
+                
     
 # class FatropSolver(OptiSolver):
 #     def __init__(self):

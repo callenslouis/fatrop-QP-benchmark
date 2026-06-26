@@ -5,7 +5,7 @@ og = OptiGenerator()
 og.generate()
 og.generate_acados()
 
-nb_problems = 100
+nb_problems = 1
 SILENT = True if nb_problems > 10 else 0
 
 suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
@@ -35,5 +35,6 @@ logger.print_all_error_messages()
 if nb_problems > 1:
     plot_time_profile(logger, time_field='t_total', show=True)
     # plot_time_profile(logger, time_field='t_solver_func_call')
-    plot_rel_error_distribution(logger, solvers=None, show=True)
+    plot_rel_error_distribution(logger, show=True)
+    plot_rel_error_distribution(logger, field='rel_obj_diff', show=True)
     # plot_rel_error_distribution(logger, solvers=['fatrop', 'ipopt'], show=True)

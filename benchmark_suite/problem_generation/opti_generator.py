@@ -55,7 +55,8 @@ class OptiGenerator():
         for k in range(N):
             xx.append(self.opti.variable(self.sampler.nx[k]))
             uu.append(self.opti.variable(self.sampler.nu[k]))
-            ww.append(vertcat(xx[k], uu[k]))
+            # ww.append(vertcat(xx[k], uu[k]))
+            ww.append(vertcat(uu[k], xx[k]))
             
         xx.append(self.opti.variable(self.sampler.nx[N]))
         assert self.sampler.nu[N] == 0
@@ -82,7 +83,7 @@ class OptiGenerator():
                 ubg = np.append(ubg, self.sampler.ub[k])
             
             # objective
-            obj += transpose(ww[k]) @ self.sampler.quadratic_cost[k] @ ww[k] + self.sampler.linear_cost[k] @ ww[k]
+            obj += 0.5 * transpose(ww[k]) @ self.sampler.quadratic_cost[k] @ ww[k] + self.sampler.linear_cost[k] @ ww[k]
             
         # terminal constraint
         if self.sampler.ng_eq[N] > 0:
@@ -96,7 +97,7 @@ class OptiGenerator():
             ubg = np.append(ubg, self.sampler.ub[N])
         
         # terminal cost
-        obj += transpose(ww[N]) @ self.sampler.quadratic_cost[N] @ ww[N] + self.sampler.linear_cost[N] @ ww[N]
+        obj += 0.5 * transpose(ww[N]) @ self.sampler.quadratic_cost[N] @ ww[N] + self.sampler.linear_cost[N] @ ww[N]
         
         # initial guess
         for k in range(N):
@@ -111,40 +112,78 @@ class OptiGenerator():
         self.generated = True
         
     def generate_dummy_example(self):
+        # self.opti = Opti()
+        
+        # x0 = self.opti.variable()
+        # u0 = self.opti.variable()
+        # x1 = self.opti.variable()
+        
+        # self.opti.subject_to(x1 - (x0 + u0) == 0)
+        # self.opti.subject_to(x0 == 0)
+        # self.opti.subject_to(-1 <= (u0 <= 1))
+        
+        # self.lbg = [0, 0, -1]
+        # self.ubg = [0, 0, 1]
+        
+        # self.opti.minimize(x1)
+        
+        # # update sampler (used by acados solvers)
+        # self.sampler.nx = [1, 1]
+        # self.sampler.nu = [1, 0]
+        # self.sampler.ng_eq = [1, 0]
+        # self.sampler.ng_ineq = [1, 0]
+        # self.sampler.N = 1
+        # self.sampler.reset_matrices()
+        # self.sampler.sample_feasible_matrices() # update matrices with these dimensions
+        # self.sampler.dynamics_matrix[0] = np.array([[1, 1]])
+        # self.sampler.eq_constr_matrix[0] = np.array([[1, 0]])
+        # self.sampler.eq_constr_vec[0] = np.array([0])
+        # self.sampler.ineq_constr_matrix[0] = np.array([[0, 1]])
+        # self.sampler.lb[0] = np.array([-1])
+        # self.sampler.ub[0] = np.array([1])
+        
+        # self.sampler.quadratic_cost[0] = np.array([[0, 0], [0, 0]])
+        # self.sampler.quadratic_cost[1] = np.array([[0]])
+        # self.sampler.linear_cost[0] = np.array([0, 0])
+        # self.sampler.linear_cost[1] = np.array([1])
         self.opti = Opti()
         
         x0 = self.opti.variable()
         u0 = self.opti.variable()
         x1 = self.opti.variable()
         
-        self.opti.subject_to(x1 - (x0 + u0) == 0)
-        self.opti.subject_to(x0 == 0)
-        self.opti.subject_to(-1 <= (u0 <= 1))
+        self.opti.subject_to(x1 - (x0 + 2*u0) == 0)
+        self.opti.subject_to(x1 == 3)
+        self.lbg = [0, 3]
+        self.ubg = [0, 3]
         
-        self.lbg = [0, 0, -1]
-        self.ubg = [0, 0, 1]
-        
-        self.opti.minimize(x1)
+        # self.opti.minimize((x0-1)**2)
+        self.opti.minimize(x0**2 - 2*x0)
+        # self.opti.minimize(x0**2)
         
         # update sampler (used by acados solvers)
         self.sampler.nx = [1, 1]
         self.sampler.nu = [1, 0]
-        self.sampler.ng_eq = [1, 0]
-        self.sampler.ng_ineq = [1, 0]
+        self.sampler.ng_eq = [0, 1]
+        self.sampler.ng_ineq = [0, 0]
         self.sampler.N = 1
         self.sampler.reset_matrices()
         self.sampler.sample_feasible_matrices() # update matrices with these dimensions
-        self.sampler.dynamics_matrix[0] = np.array([[1, 1]])
-        self.sampler.eq_constr_matrix[0] = np.array([[1, 0]])
-        self.sampler.eq_constr_vec[0] = np.array([0])
-        self.sampler.ineq_constr_matrix[0] = np.array([[0, 1]])
-        self.sampler.lb[0] = np.array([-1])
-        self.sampler.ub[0] = np.array([1])
+        self.sampler.dynamics_matrix[0] = np.array([[1, 2]])
+        self.sampler.eq_constr_matrix[1] = np.array([[1]])
+        self.sampler.eq_constr_vec[1] = np.array([3])
+        # self.sampler.ineq_constr_matrix[0] = np.array([[0, 0]])
+        # self.sampler.lb[0] = np.array([])
+        # self.sampler.ub[0] = np.array([])
         
-        self.sampler.quadratic_cost[0] = np.array([[0, 0], [0, 0]])
+        # self.sampler.quadratic_cost[0] = np.array([[1, 0], [0, 0]])
+        # self.sampler.quadratic_cost[1] = np.array([[0*1]])
+        # self.sampler.linear_cost[0] = np.array([-2, 0])
+        # self.sampler.linear_cost[1] = np.array([0])
+        self.sampler.quadratic_cost[0] = np.array([[2, 0], [0, 0]])
         self.sampler.quadratic_cost[1] = np.array([[0]])
-        self.sampler.linear_cost[0] = np.array([0, 0])
-        self.sampler.linear_cost[1] = np.array([1])
+        self.sampler.linear_cost[0] = np.array([-2, 0])
+        self.sampler.linear_cost[1] = np.array([0])
         
         self.generated = True
         

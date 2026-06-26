@@ -15,8 +15,8 @@ upper_bounds:
   N: 20
   nx: 10
   nu: 5
-  ng_eq: 1
-  ng_ineq: 1
+  ng_eq: 0
+  ng_ineq: 0
   lb: -1
   ub: 10
 
