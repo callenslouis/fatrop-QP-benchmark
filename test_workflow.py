@@ -5,7 +5,7 @@ og = OptiGenerator()
 og.generate()
 og.generate_acados()
 
-nb_problems = 1
+nb_problems = 100
 SILENT = True if nb_problems > 10 else 0
 
 suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])

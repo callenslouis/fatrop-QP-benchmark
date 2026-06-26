@@ -5,33 +5,6 @@ from datetime import datetime
 from benchmark_suite.post_processing.plot_style import get_solver_styles, load_style_config
 
 
-def _kde_in_log_space(data, n_points=300):
-    """Estimate density of `data` using a Gaussian KDE computed in log10 space.
-
-    Returns (y_vals, density) where y_vals are the original-scale values and
-    density is normalised so its maximum is 1. Works correctly when the result
-    is plotted on a log/symlog y-axis because the KDE bandwidth is chosen in
-    the space that matches the axis scale.
-    """
-    pos = data[data > 0]
-    if len(pos) < 2:
-        return None, None
-    log_data = np.log10(pos)
-    std = np.std(log_data)
-    if std == 0:
-        std = 1e-3
-    bw = 1.06 * std * len(log_data) ** (-0.2)   # Silverman's rule
-    lo = log_data.min() - 3 * bw
-    hi = log_data.max() + 3 * bw
-    grid = np.linspace(lo, hi, n_points)
-    # Gaussian KDE evaluated on the log-space grid
-    density = np.mean(
-        np.exp(-0.5 * ((grid[:, None] - log_data[None, :]) / bw) ** 2), axis=1
-    )
-    density /= density.max()
-    return 10 ** grid, density
-
-
 _FIELD_LABELS = {
     'rel_err_norm': 'relative solution error  ||x - x_ref|| / ||x_ref||',
     'rel_obj_diff': 'relative objective error  |f - f_ref| / |f_ref|',
@@ -46,10 +19,8 @@ _FIELD_TITLES = {
 def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     """Plot the distribution of a relative error metric across problems for each solver.
 
-    The KDE is computed in log10 space so the shaded violin area is correctly
-    proportioned on the symlog y-axis. Individual problem points are overlaid
-    as a jittered strip. Only problems where both the solver and the reference
-    succeeded are included.
+    Shows a boxplot with an overlaid jittered strip of individual problem points.
+    Only problems where both the solver and the reference succeeded are included.
 
     Parameters
     ----------
@@ -64,7 +35,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
         save         – bool, default True
         style_config – pre-loaded style config dict
         linthresh    – linear threshold for symlog y-axis (default 1e-6)
-        half_width   – max half-width of violin in axis units (default 0.35)
+        box_width    – width of each box (default 0.5)
         jitter       – horizontal jitter width for strip plot (default 0.08)
     """
     field = kwargs.get('field', 'rel_err_norm')
@@ -73,7 +44,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     save = kwargs.get('save', True)
     style_config = kwargs.get('style_config', None)
     linthresh = kwargs.get('linthresh', 1e-6)
-    half_width = kwargs.get('half_width', 0.35)
+    box_width = kwargs.get('box_width', 0.5)
     jitter = kwargs.get('jitter', 0.08)
 
     df = logger.to_dataframe()
@@ -84,7 +55,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
 
     solver_names = [s for s in df['solver'].unique() if s in df_ok['solver'].unique()]
     if not solver_names:
-        print("No data available for rel_err_norm distribution plot.")
+        print(f"No data available for {field} distribution plot.")
         return
 
     if style_config is None:
@@ -96,33 +67,39 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
         fig.subplots_adjust(bottom=0.2)
 
     rng = np.random.default_rng(0)
+    all_data = []
 
     for i, solver_name in enumerate(solver_names):
         data = df_ok.loc[df_ok['solver'] == solver_name, field].values
-        print(f"{solver_name} - {len(data)}")
-        if len(data) == 0:
-            continue
+        all_data.append(data if len(data) else [np.nan])
 
         style = styles.get(solver_name, {})
         color = style.get('color', '#333333')
 
-        # --- log-space KDE violin ---
-        y_vals, density = _kde_in_log_space(data)
-        if y_vals is not None:
-            w = density * half_width
-            ax.fill_betweenx(y_vals, i - w, i + w, color=color, alpha=0.45, linewidth=0)
-            ax.plot(i - w, y_vals, color=color, linewidth=0.8, alpha=0.7)
-            ax.plot(i + w, y_vals, color=color, linewidth=0.8, alpha=0.7)
+        if len(data) == 0:
+            continue
 
-        # median line
-        median = np.median(data)
-        ax.hlines(median, i - half_width * 0.6, i + half_width * 0.6,
-                  colors=color, linewidths=2, zorder=4)
-
-        # individual points with horizontal jitter
+        # jittered strip
         x_jitter = rng.uniform(-jitter, jitter, size=len(data)) + i
-        ax.scatter(x_jitter, data, color=color, alpha=0.7, s=18, zorder=3,
+        ax.scatter(x_jitter, data, color=color, alpha=0.6, s=18, zorder=3,
                    edgecolors='none')
+
+    # draw all boxplots in one call, then recolor per solver
+    bp = ax.boxplot(all_data, positions=range(len(solver_names)),
+                    widths=box_width, patch_artist=True,
+                    showfliers=False, zorder=2)
+
+    for i, solver_name in enumerate(solver_names):
+        color = styles.get(solver_name, {}).get('color', '#333333')
+        bp['boxes'][i].set_facecolor(color)
+        bp['boxes'][i].set_alpha(0.35)
+        bp['boxes'][i].set_edgecolor(color)
+        bp['medians'][i].set_color(color)
+        bp['medians'][i].set_linewidth(2)
+        for part in ('whiskers', 'caps'):
+            # two elements per box
+            bp[part][2 * i].set_color(color)
+            bp[part][2 * i + 1].set_color(color)
 
     ax.set_yscale('symlog', linthresh=linthresh)
     ax.set_xticks(range(len(solver_names)))
