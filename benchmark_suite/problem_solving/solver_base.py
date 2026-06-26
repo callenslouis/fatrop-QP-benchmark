@@ -29,30 +29,40 @@ class SolverBase:
     
 class OptiSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
-        super().__init__(name, solver_opts)
+        super().__init__(name, solver_opts, extra_casadi_opts)
                 
     def solve(self, opti_generator):
         assert opti_generator.generated
         self.reset()
         opti_generator.opti.solver(self.name, self.opts_casadi, self.solver_opts)
+        opti_f = opti_generator.opti.to_function('opti_f', [], 
+                                                 [opti_generator.opti.x, 
+                                                  opti_generator.opti.f], [],
+                                                 ['x', 'obj'])
         try:
             start_time = time.time()
-            sol = opti_generator.opti.solve()
+            # sol = opti_generator.opti.solve()
+            res = opti_f()
+            x_sol = res['x'].full().flatten()
+            obj_val = res['obj'].full().flatten()[0]
             stop_time = time.time()
             self.t_solver_func_call = stop_time - start_time
         except Exception as e:
             print(f"Solver {self.name}: FAILED (error: {e})")
             self.err_msg = str(e)
-            return        
-        stats = sol.stats()
+            return     
+        # stats = sol.stats()
+        stats = opti_f.stats()
         self.nb_iter = stats['iter_count']
         self.t_total = stats['t_wall_total']
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
         self.return_status = stats['unified_return_status']
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
-        self.x_sol = sol.value(opti_generator.opti.x)
-        self.obj_val = sol.value(opti_generator.opti.f)
+        # self.x_sol = sol.value(opti_generator.opti.x)
+        # self.obj_val = sol.value(opti_generator.opti.f)
+        self.x_sol = x_sol
+        self.obj_val = obj_val
         
 class QpsolSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -95,9 +105,6 @@ class QpsolSolver(SolverBase):
         
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
-        
-        if "osqp" in self.name:
-            print(stats)
         
 class NlpsolSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
