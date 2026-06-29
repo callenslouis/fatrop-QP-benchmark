@@ -3,16 +3,31 @@ import numpy as np
 import yaml
 import os
 
+SEED_FILE = os.path.join(os.path.dirname(__file__), '.last_seed')
+
 class DimensionSampler():
-    def __init__(self):
+    def __init__(self, seed=None, use_last_seed=False):
+        if use_last_seed:
+            seed = self._load_seed()
+        self._seed = seed
         self.reset()
-        
+
         # load config file
         config_path = os.path.join(os.path.dirname(__file__), 'dimension_config.yaml')
         with open(config_path) as f:
             self.config = yaml.safe_load(f)
-            
+
         self.fixed_size = self.config['fixed_size']
+
+    def _load_seed(self):
+        if not os.path.exists(SEED_FILE):
+            raise FileNotFoundError(f"No saved seed found at {SEED_FILE}")
+        with open(SEED_FILE) as f:
+            return int(f.read().strip())
+
+    def _save_seed(self, seed):
+        with open(SEED_FILE, 'w') as f:
+            f.write(str(seed))
             
     def reset(self):
         self.reset_dimensions()
@@ -46,6 +61,10 @@ class DimensionSampler():
         self.u = []
     
     def sample(self):
+        seed = self._seed if self._seed is not None else random.randint(0, 2**31 - 1)
+        random.seed(seed)
+        np.random.seed(seed)
+        self._save_seed(seed)
         self.reset()
         self.sample_sizes()
         # self.sample_matrices()
