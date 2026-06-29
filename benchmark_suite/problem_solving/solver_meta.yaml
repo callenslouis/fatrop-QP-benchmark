@@ -3,7 +3,7 @@ casadi_interface_type:
   ipopt: 'opti'
   fatrop-opti: 'opti'
   fatrop: 'qpsol'
-  fatrop-qp: 'qpsol'
+  fatrop-qp: 'opti'
   hpipm-speed-none: 'acados'
   hpipm-speed-partial: 'acados'
   hpipm-speed-full: 'acados'
@@ -34,9 +34,9 @@ casadi_plugin_name:
   hpipm-balance: 'hpipm'
 
 solver_opts:
-  fatrop: {'print_level':0, 'tol':1.0e-7}
-  fatrop-opti: {'print_level':0, 'tol':1.0e-7, 'qp':True, 'max_iter':500}
-  fatrop-qp: {'print_level':0, 'tol':1.0e-7, 'max_iter':500, 'qp':True}
+  fatrop: {'print_level':5, 'tol':1.0e-7}
+  fatrop-opti: {'print_level':0, 'tol':1.0e-7, 'qp':False, 'max_iter':500}
+  fatrop-qp: {'print_level':5, 'tol':1.0e-7, 'max_iter':10, 'qp':True}
   hpipm-speed-none: {'tolerance':1.0e-7, 'max_iter':500}
   hpipm-speed-partial: {'tolerance':1.0e-7, 'max_iter':500}
   hpipm-speed-full: {'tolerance':1.0e-7, 'max_iter':500}

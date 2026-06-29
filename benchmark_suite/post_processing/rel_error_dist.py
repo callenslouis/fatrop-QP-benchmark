@@ -43,7 +43,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     show = kwargs.get('show', True)
     save = kwargs.get('save', True)
     style_config = kwargs.get('style_config', None)
-    linthresh = kwargs.get('linthresh', 1e-6)
+    linthresh = kwargs.get('linthresh', 1e-9)
     box_width = kwargs.get('box_width', 0.5)
     jitter = kwargs.get('jitter', 0.08)
 

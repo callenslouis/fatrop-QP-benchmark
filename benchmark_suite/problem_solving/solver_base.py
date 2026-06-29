@@ -53,6 +53,9 @@ class OptiSolver(SolverBase):
             return     
         # stats = sol.stats()
         stats = opti_f.stats()
+        print(stats.keys())
+        print(stats['return_status'])
+        print(stats['fatrop']['return_flag'])
         self.nb_iter = stats['iter_count']
         self.t_total = stats['t_wall_total']
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
@@ -100,6 +103,7 @@ class QpsolSolver(SolverBase):
             self.t_total = None
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
+        print(stats)
         self.x_sol = x_sol
         self.obj_val = opti_generator.get_obj_val(self.x_sol)
         

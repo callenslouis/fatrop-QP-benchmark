@@ -19,8 +19,8 @@ def decompress(zstd_path) -> None:
     return json_data
 
 class OptiGenerator():
-    def __init__(self):
-        self.sampler = DimensionSampler()
+    def __init__(self, use_last_seed=False):
+        self.sampler = DimensionSampler(use_last_seed=use_last_seed)
         self.generated = False
         
         # load config file

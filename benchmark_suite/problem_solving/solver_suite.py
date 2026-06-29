@@ -77,8 +77,8 @@ class SolverSuite:
             for solver_name, solver_obj in self.solvers.items():
                 solver_obj.solve(opti_generator)
                 
-            for solver_name, solver_obj in self.solvers.items():
-                print(solver_name, solver_obj.x_sol, solver_obj.obj_val)
+            # for solver_name, solver_obj in self.solvers.items():
+            #     print(solver_name, solver_obj.x_sol, solver_obj.obj_val)
             
     def print_summary(self):
         data = {
