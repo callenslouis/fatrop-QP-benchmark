@@ -38,7 +38,7 @@ N_SIM = 40           # number of closed-loop MPC steps
 model = ChainMassModel(n_mass=N_MASS, Ts=TS)
 
 wall_pos = model.wall_pos
-p_last_rest = wall_pos + np.array([(N_MASS) * model.L, 0.0, 0.0])
+p_last_rest = wall_pos + np.array([1.0, 0.0, 0.0])
 p_last_target = p_last_rest + np.array([1.0, 0.0, 0.0])
 
 x_rest = model.compute_equilibrium(p_last_rest)
@@ -51,7 +51,7 @@ qp_gen = HangingChainQPGenerator(model, N=N_HORIZON)
 # solver suite
 # ---------------------------------------------------------------------
 suite = SolverSuite(['ipopt', 'fatrop', 'fatrop-qp', 'fatrop-opti', 'proxqp', 'osqp'])#, 'qpoases'])
-suite.add_hpipm_variants()
+# suite.add_hpipm_variants()
 suite.silent = SILENT
 logger = Logger(reference_solver='ipopt')
 
@@ -64,7 +64,7 @@ u_sim = []
 x_lin = [x_rest.copy() for _ in range(N_HORIZON + 1)]
 u_lin = [u_ref.copy() for _ in range(N_HORIZON)]
 
-def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin):
+def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin, override_control=None):
     qp_gen.generate(x_curr, x_ref, u_ref, x_lin, u_lin)
     qp_gen.generate_acados()
     suite.solve(qp_gen)
@@ -75,7 +75,7 @@ def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin):
         raise RuntimeError(f"Reference solver failed to solve MPC step {step}")
     x_traj, u_traj = qp_gen.extract_trajectory(ref_solver.x_sol)
 
-    u0 = u_traj[0]
+    u0 = u_traj[0] if override_control is None else override_control
     x_next = np.asarray(model.f_disc(x_curr, u0)).flatten()
 
     return x_next, u0, x_traj, u_traj
@@ -84,13 +84,15 @@ x_curr = x_rest.copy()
 if SILENT:
     # for step in range(N_SIM):
     for step in tqdm(range(N_SIM)):
-        x_curr, u0, x_traj, u_traj = loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin)
+        override_control = None if step > 5 else np.array([-1, 1, 1])
+        x_curr, u0, x_traj, u_traj = loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin, override_control)
         x_sim.append(x_curr.copy())
         u_sim.append(u0.copy())
 else:
     for step in range(N_SIM):
         print(f"Closed-loop MPC step {step}/{N_SIM}")
-        x_curr, u0, x_traj, u_traj = loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin)
+        override_control = None if step > 5 else np.array([-1, 1, 1])
+        x_curr, u0, x_traj, u_traj = loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin, override_control)
         x_sim.append(x_curr.copy())
         u_sim.append(u0.copy())
 
@@ -130,4 +132,29 @@ ax.set_title(f'Hanging chain NMPC ({N_MASS} masses)')
 # ax.legend(loc='upper left', fontsize=8)
 plt.tight_layout()
 plt.savefig("benchmark_suite/output/hanging_chain_trajectory.png", dpi=300)
+
+# create real-time animation 
+from matplotlib.animation import FuncAnimation, PillowWriter
+
+def update(frame):
+    ax.cla()
+    curr_time = frame
+    ax.set_title(f'Hanging chain NMPC ({N_MASS} masses) at t = {curr_time:.2f} s')
+    
+    # find index of closest simulation step to current time
+    idx = min(range(len(x_sim)), key=lambda i: abs(i * TS - curr_time))
+        
+    pts = chain_positions(x_sim[idx], model)
+    ax.plot(pts[:, 0], pts[:, 1], pts[:, 2], '-o', color='blue', label=f"step {idx}")
+    pts_ref = chain_positions(x_ref, model)
+    ax.plot(pts_ref[:, 0], pts_ref[:, 1], pts_ref[:, 2], 'k--x', label="reference")
+    ax.set_xlabel('x [m]')
+    ax.set_ylabel('y [m]')
+    ax.set_zlabel('z [m]')
+    ax.set_title(f'Hanging chain NMPC ({N_MASS} masses)')
+
+frame_times = np.linspace(0, N_SIM * TS + 0.5, N_SIM + 1)
+ani = FuncAnimation(fig, update, frames=frame_times, interval=500)
+ani.save("benchmark_suite/output/hanging_chain_trajectory.mp4", writer='ffmpeg', fps=24, dpi=300)
+
 plt.show()
