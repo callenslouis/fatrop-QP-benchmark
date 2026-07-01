@@ -92,7 +92,7 @@ logger.print_all_error_messages()
 # ---------------------------------------------------------------------
 # post-processing: solver benchmark plots (one "problem" per MPC step)
 # ---------------------------------------------------------------------
-plot_time_profile(logger, time_field='t_total', show=False, save=True)
+plot_time_per_iteration(logger, time_field='t_total', show=False, save=True)
 plot_rel_error_distribution(logger, show=False, save=True)
 
 # ---------------------------------------------------------------------
