@@ -29,7 +29,7 @@ from benchmark_suite.problem_generation.hanging_chain_generator import (
 # ---------------------------------------------------------------------
 N_MASS = 5          # number of free masses (last one is velocity controlled)
 N_HORIZON = 10       # MPC prediction horizon
-TS = 0.2             # sampling time [s]
+TS = 0.1             # sampling time [s]
 N_SIM = 40           # number of closed-loop MPC steps
 
 model = ChainMassModel(n_mass=N_MASS, Ts=TS)
@@ -47,9 +47,10 @@ qp_gen = HangingChainQPGenerator(model, N=N_HORIZON)
 # ---------------------------------------------------------------------
 # solver suite
 # ---------------------------------------------------------------------
-suite = SolverSuite(['qrqp'])
-suite.add_hpipm_variants(modes=['speed', 'balance'], condensing=['none', 'partial'])
-logger = Logger(reference_solver='qrqp')
+suite = SolverSuite(['ipopt'])
+# suite.add_hpipm_variants(modes=['speed', 'balance'], condensing=['none', 'partial'])
+logger = Logger(reference_solver='ipopt')
+suite.add_hpipm_variants()
 
 # ---------------------------------------------------------------------
 # closed loop MPC simulation
@@ -68,7 +69,7 @@ for step in range(N_SIM):
     suite.solve(qp_gen)
     logger.log(suite)
 
-    ref_solver = suite.solvers['qrqp']
+    ref_solver = suite.solvers['ipopt']
     if ref_solver.x_sol is None:
         raise RuntimeError(f"Reference solver failed to solve MPC step {step}")
     x_traj, u_traj = qp_gen.extract_trajectory(ref_solver.x_sol)
@@ -81,7 +82,7 @@ for step in range(N_SIM):
 
     # warm start next QP by shifting the solution by one stage
     x_lin = x_traj[1:] + [x_traj[-1]]
-    u_lin = u_traj[1:] + [u_traj[-1]]
+    u_lin = u_traj[1:] + [u_traj[-1]]3
 
     print(f"MPC step {step+1:3d}/{N_SIM}  "
           f"||x-x_ref|| = {np.linalg.norm(x_next - x_ref):.4e}")
@@ -106,7 +107,8 @@ def chain_positions(x, model):
 fig = plt.figure(figsize=(8, 6))
 ax = fig.add_subplot(111, projection='3d')
 
-snapshot_idx = np.linspace(0, len(x_sim) - 1, 6, dtype=int)
+snapshot_idx = np.linspace(0, len(x_sim) - 1, len(x_sim), dtype=int)
+print(snapshot_idx)
 colors = plt.cm.viridis(np.linspace(0, 1, len(snapshot_idx)))
 for c, idx in zip(colors, snapshot_idx):
     pts = chain_positions(x_sim[idx], model)
@@ -119,7 +121,7 @@ ax.set_xlabel('x [m]')
 ax.set_ylabel('y [m]')
 ax.set_zlabel('z [m]')
 ax.set_title(f'Hanging chain NMPC ({N_MASS} masses)')
-ax.legend(loc='upper left', fontsize=8)
+# ax.legend(loc='upper left', fontsize=8)
 plt.tight_layout()
 plt.savefig("benchmark_suite/output/hanging_chain_trajectory.png", dpi=300)
 plt.show()
