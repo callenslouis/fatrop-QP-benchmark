@@ -276,15 +276,6 @@ class OptiGenerator():
             # Set affine dynamics term to zero (purely linear dynamics)
             qp.b[k] = np.zeros(nx_k1)
             
-        # initial state, enforced as an equality bound constraint on x_0
-        nx_0 = int(self.sampler.nx[0])
-        nu_0 = int(self.sampler.nu[0])
-        # x0_val = self.sampler.x[0].flatten()
-        # qp.idxb[0] = nu_0 + np.arange(nx_0)
-        # qp.lbx[0] = x0_val
-        # qp.ubx[0] = x0_val
-        # qp.idxe[0] = np.arange(nx_0)
-
         # set constraints
         for k in range(N):
             nx_k = int(self.sampler.nx[k])

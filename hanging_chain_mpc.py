@@ -18,11 +18,14 @@ plotted (as in the HPIPM paper).
 
 import numpy as np
 import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
+from mpl_toolkits.mplot3d import Axes3D
+from tqdm import tqdm
 
 from benchmark_suite import *
 from benchmark_suite.problem_generation.hanging_chain_generator import (
     ChainMassModel, HangingChainQPGenerator)
+
+SILENT = True
 
 # ---------------------------------------------------------------------
 # problem setup
@@ -47,10 +50,10 @@ qp_gen = HangingChainQPGenerator(model, N=N_HORIZON)
 # ---------------------------------------------------------------------
 # solver suite
 # ---------------------------------------------------------------------
-suite = SolverSuite(['ipopt'])
-# suite.add_hpipm_variants(modes=['speed', 'balance'], condensing=['none', 'partial'])
-logger = Logger(reference_solver='ipopt')
+suite = SolverSuite(['ipopt', 'fatrop', 'fatrop-qp', 'fatrop-opti', 'proxqp', 'osqp'])#, 'qpoases'])
 suite.add_hpipm_variants()
+suite.silent = SILENT
+logger = Logger(reference_solver='ipopt')
 
 # ---------------------------------------------------------------------
 # closed loop MPC simulation
@@ -61,9 +64,7 @@ u_sim = []
 x_lin = [x_rest.copy() for _ in range(N_HORIZON + 1)]
 u_lin = [u_ref.copy() for _ in range(N_HORIZON)]
 
-for step in range(N_SIM):
-    x_curr = x_sim[-1]
-
+def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin):
     qp_gen.generate(x_curr, x_ref, u_ref, x_lin, u_lin)
     qp_gen.generate_acados()
     suite.solve(qp_gen)
@@ -77,15 +78,21 @@ for step in range(N_SIM):
     u0 = u_traj[0]
     x_next = np.asarray(model.f_disc(x_curr, u0)).flatten()
 
-    x_sim.append(x_next)
-    u_sim.append(u0)
+    return x_next, u0, x_traj, u_traj
 
-    # warm start next QP by shifting the solution by one stage
-    x_lin = x_traj[1:] + [x_traj[-1]]
-    u_lin = u_traj[1:] + [u_traj[-1]]3
-
-    print(f"MPC step {step+1:3d}/{N_SIM}  "
-          f"||x-x_ref|| = {np.linalg.norm(x_next - x_ref):.4e}")
+x_curr = x_rest.copy()
+if SILENT:
+    # for step in range(N_SIM):
+    for step in tqdm(range(N_SIM)):
+        x_curr, u0, x_traj, u_traj = loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin)
+        x_sim.append(x_curr.copy())
+        u_sim.append(u0.copy())
+else:
+    for step in range(N_SIM):
+        print(f"Closed-loop MPC step {step}/{N_SIM}")
+        x_curr, u0, x_traj, u_traj = loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin)
+        x_sim.append(x_curr.copy())
+        u_sim.append(u0.copy())
 
 logger.print_summary()
 logger.print_all_error_messages()
@@ -108,7 +115,6 @@ fig = plt.figure(figsize=(8, 6))
 ax = fig.add_subplot(111, projection='3d')
 
 snapshot_idx = np.linspace(0, len(x_sim) - 1, len(x_sim), dtype=int)
-print(snapshot_idx)
 colors = plt.cm.viridis(np.linspace(0, 1, len(snapshot_idx)))
 for c, idx in zip(colors, snapshot_idx):
     pts = chain_positions(x_sim[idx], model)

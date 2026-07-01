@@ -29,6 +29,7 @@ interface (`opti`, `lbg`, `ubg`, `generated`, `sampler`, `get_obj_val`,
 import numpy as np
 from casadi import *
 from types import SimpleNamespace
+from acados_template import AcadosOcpQp
 
 
 class ChainMassModel:
@@ -150,7 +151,7 @@ class HangingChainQPGenerator:
     """
 
     def __init__(self, model: ChainMassModel, N=10,
-                 Q_weight=1.0, R_weight=1e-1, Qf_weight=10.0,
+                 Q_weight=1.0, R_weight=1e-1, Qf_weight=1e2,
                  u_max=1.0):
         self.model = model
         self.N = N
@@ -163,95 +164,8 @@ class HangingChainQPGenerator:
         self.Qf = Qf_weight * np.eye(self.nx)
 
         self.generated = False
-
-    def generate(self, x0, x_ref, u_ref, x_lin, u_lin):
-        """
-        x0:    current (measured/simulated) state, enforced as initial condition.
-        x_ref: reference state to track (constant over the horizon here).
-        u_ref: reference control.
-        x_lin: list of N+1 linearization states (previous solution, shifted).
-        u_lin: list of N linearization controls (previous solution, shifted).
-        """
-        N = self.N
-        nx = self.nx
-        nu = self.nu
-        model = self.model
-
-        opti = Opti()
-        # variables must be created in stage order (x0, u0, x1, u1, ..., xN)
-        # so that the flat decision vector opti.x matches the layout assumed
-        # by extract_trajectory()/get_obj_val() and the acados QP export.
-        xx = []
-        uu = []
-        for _ in range(N):
-            xx.append(opti.variable(nx))
-            uu.append(opti.variable(nu))
-        xx.append(opti.variable(nx))
-
-        lbg = []
-        ubg = []
-
-        # initial condition
-        opti.subject_to(xx[0] == x0)
-        lbg += list(np.asarray(x0).flatten())
-        ubg += list(np.asarray(x0).flatten())
-
-        dynamics_matrix = []
-        dynamics_offset = []
-        obj = 0.0
-        for k in range(N):
-            x_bar = np.asarray(x_lin[k]).flatten()
-            u_bar = np.asarray(u_lin[k]).flatten()
-            x_next_bar, A_k, B_k = model.f_disc_jac(x_bar, u_bar)
-            x_next_bar = np.asarray(x_next_bar).flatten()
-            A_k = np.asarray(A_k)
-            B_k = np.asarray(B_k)
-
-            b_k = x_next_bar - A_k @ x_bar - B_k @ u_bar
-
-            opti.subject_to(
-                xx[k + 1] == x_next_bar
-                + A_k @ (xx[k] - x_bar)
-                + B_k @ (uu[k] - u_bar))
-            lbg += list(b_k)
-            ubg += list(b_k)
-
-            dynamics_matrix.append(np.hstack([A_k, B_k]))
-            dynamics_offset.append(b_k)
-
-            # input bounds
-            opti.subject_to(-self.u_max <= (uu[k] <= self.u_max))
-            lbg += [-self.u_max] * nu
-            ubg += [self.u_max] * nu
-
-            dx = xx[k] - x_ref
-            du = uu[k] - u_ref
-            obj += 0.5 * dx.T @ self.Q @ dx + 0.5 * du.T @ self.R @ du
-
-        dxN = xx[N] - x_ref
-        obj += 0.5 * dxN.T @ self.Qf @ dxN
-
-        opti.minimize(obj)
-
-        for k in range(N + 1):
-            opti.set_initial(xx[k], x_lin[k])
-        for k in range(N):
-            opti.set_initial(uu[k], u_lin[k])
-
-        self.opti = opti
-        self.lbg = lbg
-        self.ubg = ubg
-        self.xx = xx
-        self.uu = uu
-        self.dynamics_matrix = dynamics_matrix
-        self.dynamics_offset = dynamics_offset
-        self.x_ref = np.asarray(x_ref).flatten()
-        self.u_ref = np.asarray(u_ref).flatten()
-
-        self._build_sampler(x0)
-        self.generated = True
-
-    def _build_sampler(self, x0):
+        
+    def _build_sampler(self, x0, x_ref, u_ref, x_lin, u_lin):
         """Populate a sampler-like namespace so AcadosSolver (HPIPM) can
         also consume this problem, mirroring OptiGenerator's convention."""
         N = self.N
@@ -261,24 +175,169 @@ class HangingChainQPGenerator:
         s.N = N
         s.nx = np.array([nx] * N + [nx], dtype=np.int64)
         s.nu = np.array([nu] * N + [0], dtype=np.int64)
+        s.ng_eq = np.array([nx] + [0] * N, dtype=np.int64)
+        s.ng_ineq = np.array([nu] * N + [0], dtype=np.int64)
+        
         s.fixed_size = True
+        
+        # dynamics
+        s.dynamics_matrix = []
+        s.dynamics_vector = []
+        for k in range(self.N):
+            x_bar = np.asarray(x_lin[k]).flatten()
+            u_bar = np.asarray(u_lin[k]).flatten()
+            
+            # dynamics
+            x_next_bar, A_k, B_k = self.model.f_disc_jac(x_bar, u_bar)
+            x_next_bar = np.asarray(x_next_bar).flatten()
+            A_k = np.asarray(A_k)
+            B_k = np.asarray(B_k)
+            b_k = x_next_bar - A_k @ x_bar - B_k @ u_bar
+            
+            s.dynamics_matrix.append(np.hstack([A_k, B_k]))            
+            s.dynamics_vector.append(b_k)
+
+        # constraints      
+        s.eq_constr_matrix = []
+        s.eq_constr_vec = []
+        s.ineq_constr_matrix = []
+        s.lb = []
+        s.ub = []
+        for k in range(self.N+1):
+            if k == 0:
+                # s.eq_constr_matrix.append(np.eye(nx))
+                C = np.zeros((nx, nx + nu))
+                C[:nx, :nx] = np.eye(nx)
+                s.eq_constr_matrix.append(C)
+                v = np.asarray(x0).flatten().reshape((nx, 1))
+                s.eq_constr_vec.append(v)
+                
+            else:
+                s.eq_constr_matrix.append(np.zeros((0, nx + nu)))
+                s.eq_constr_vec.append(np.zeros((0,1)))
+                
+            if k < self.N:
+                C = np.zeros((nu, nx + nu))
+                C[:, nx:nx + nu] = np.eye(nu)
+                s.ineq_constr_matrix.append(C)                
+                s.lb.append(-self.u_max * np.ones((nu,1)))
+                s.ub.append(self.u_max * np.ones((nu,1)))
+            else:
+                s.ineq_constr_matrix.append(np.zeros((0, nx + nu)))
+                s.lb.append(np.zeros((0,1)))
+                s.ub.append(np.zeros((0,1)))
+                
+        # objective
+        s.quadratic_cost = []
+        s.linear_cost = []
+        for k in range(self.N):
+            M = np.zeros((nx + nu, nx + nu))
+            M[:nx, :nx] = self.Q
+            M[nx:nx + nu, nx:nx + nu] = self.R
+            s.quadratic_cost.append(M)
+            m = np.vstack(-np.vstack([x_ref.reshape(nx,1), u_ref.reshape(nu,1)]).T @ M)
+            s.linear_cost.append(m.T)
+        s.quadratic_cost.append(self.Qf)
+        s.linear_cost.append((-x_ref.reshape(nx,1).T @ self.Qf).T)
+                    
         self.sampler = s
 
-    def get_obj_val(self, x_sol):
-        N = self.N
-        nx = self.nx
-        nu = self.nu
+    def generate(self, x0, x_ref, u_ref, x_lin, u_lin):
+        """
+        x0:    current (measured/simulated) state, enforced as initial condition.
+        x_ref: reference state to track (constant over the horizon here).
+        u_ref: reference control.
+        x_lin: list of N+1 linearization states (previous solution, shifted).
+        u_lin: list of N linearization controls (previous solution, shifted).
+        """
+        self._build_sampler(x0, x_ref, u_ref, x_lin, u_lin)
+        N = self.sampler.N
+
+        self.opti = Opti()
+        xx = []
+        uu = []
+        ww = []
+        for k in range(N):
+            xx.append(self.opti.variable(self.sampler.nx[k]))
+            uu.append(self.opti.variable(self.sampler.nu[k]))
+            ww.append(vertcat(xx[k], uu[k]))
+        xx.append(self.opti.variable(self.sampler.nx[N]))
+        ww.append(xx[N]) 
+
+        lbg = []
+        ubg = []
+
         obj = 0.0
         for k in range(N):
-            xk = x_sol[k * (nx + nu):k * (nx + nu) + nx]
-            uk = x_sol[k * (nx + nu) + nx:(k + 1) * (nx + nu)]
-            dx = xk - self.x_ref
-            du = uk - self.u_ref
-            obj += 0.5 * dx @ self.Q @ dx + 0.5 * du @ self.R @ du
-        xN = x_sol[N * (nx + nu):N * (nx + nu) + nx]
-        dxN = xN - self.x_ref
-        obj += 0.5 * dxN @ self.Qf @ dxN
-        return obj
+            # dynamics
+            if self.sampler.nx[k+1] > 0:
+                self.opti.subject_to(xx[k+1] == mtimes(self.sampler.dynamics_matrix[k], ww[k]) + self.sampler.dynamics_vector[k])
+                lbg = np.append(lbg, np.zeros((self.sampler.nx[k+1], 1)))
+                ubg = np.append(ubg, np.zeros((self.sampler.nx[k+1], 1)))
+                               
+            # constraints
+            if self.sampler.ng_eq[k] > 0:
+                self.opti.subject_to(mtimes(self.sampler.eq_constr_matrix[k], ww[k]) == self.sampler.eq_constr_vec[k])
+                # lbg = np.append(lbg, np.zeros((self.sampler.ng_eq[k], 1)))
+                # ubg = np.append(ubg, np.zeros((self.sampler.ng_eq[k], 1)))
+                lbg = np.append(lbg, self.sampler.eq_constr_vec[k])
+                ubg = np.append(ubg, self.sampler.eq_constr_vec[k])
+            
+            # inequality constraints
+            if self.sampler.ng_ineq[k] > 0:
+                self.opti.subject_to(self.sampler.lb[k] <= (mtimes(self.sampler.ineq_constr_matrix[k], ww[k]) <= self.sampler.ub[k]))
+                lbg = np.append(lbg, self.sampler.lb[k])
+                ubg = np.append(ubg, self.sampler.ub[k])
+
+            # objective
+            obj += 0.5 * mtimes(ww[k].T, mtimes(self.sampler.quadratic_cost[k], ww[k])) + mtimes(self.sampler.linear_cost[k].T, ww[k])
+        
+        # terminal constraint
+        if self.sampler.ng_eq[N] > 0:
+            self.opti.subject_to(mtimes(self.sampler.eq_constr_matrix[N], xx[N]) == self.sampler.eq_constr_vec[N])
+            # lbg = np.append(lbg, np.zeros((self.sampler.ng_eq[N], 1)))
+            # ubg = np.append(ubg, np.zeros((self.sampler.ng_eq[N], 1)))
+            lbg = np.append(lbg, self.sampler.eq_constr_vec[N])
+            ubg = np.append(ubg, self.sampler.eq_constr_vec[N])
+        if self.sampler.ng_ineq[N] > 0:
+            self.opti.subject_to(self.sampler.lb[N] <= (mtimes(self.sampler.ineq_constr_matrix[N], xx[N]) <= self.sampler.ub[N]))
+            lbg = np.append(lbg, self.sampler.lb[N])
+            ubg = np.append(ubg, self.sampler.ub[N])
+        
+        # terminal cost
+        obj += 0.5 * mtimes(xx[N].T, mtimes(self.sampler.quadratic_cost[N], xx[N])) + mtimes(self.sampler.linear_cost[N].T, xx[N])
+        
+        self.opti.minimize(obj)
+        
+        for k in range(N + 1):
+            self.opti.set_initial(xx[k], x_lin[k])
+        for k in range(N):
+            self.opti.set_initial(uu[k], u_lin[k])
+
+        self.lbg = lbg
+        self.ubg = ubg
+        self.xx = xx
+        self.uu = uu
+
+        self.generated = True
+        
+
+    def get_obj_val(self, x_sol):
+        assert self.generated
+        tmp = Function('tmp', [self.opti.x], [self.opti.f])
+        return tmp(x_sol).full().flatten()[0]
+        # N = self.N
+        # nx = self.nx
+        # nu = self.nu
+        # obj = 0.0
+        # for k in range(N):
+        #     xk = x_sol[k * (nx + nu):k * (nx + nu) + nx]
+        #     uk = x_sol[k * (nx + nu) + nx:(k + 1) * (nx + nu)]
+        #     w_k = np.vstack([xk.reshape(-1, 1), uk.reshape(-1, 1)])
+        #     obj += 0.5 * w_k.T @ self.sampler.quadratic_cost[k] @ w_k + self.sampler.linear_cost[k].T @ w_k
+        # xN = x_sol[N * (nx + nu):N * (nx + nu) + nx]
+        # obj += 0.5 * xN.T @ self.sampler.quadratic_cost[N] @ xN + self.sampler.linear_cost[N].T @ xN
+        # return obj
 
     def extract_trajectory(self, x_sol):
         N = self.N
@@ -291,63 +350,97 @@ class HangingChainQPGenerator:
 
     def generate_acados(self):
         """Build the equivalent AcadosOcpQp for solving with HPIPM."""
-        from acados_template import AcadosOcpQp
 
         N = self.N
         nx = self.nx
         nu = self.nu
         qp = AcadosOcpQp(N)
 
+        # dynamics
         for k in range(N):
-            AB = self.dynamics_matrix[k]
-            qp.A[k] = AB[:, :nx]
-            qp.B[k] = AB[:, nx:nx + nu]
-            qp.b[k] = self.dynamics_offset[k]
-
-            # input bounds -u_max <= u_k <= u_max
-            qp.idxb[k] = np.arange(nu)
-            qp.lbu[k] = -self.u_max * np.ones(nu)
-            qp.ubu[k] = self.u_max * np.ones(nu)
-            qp.lbx[k] = np.array([])
-            qp.ubx[k] = np.array([])
-            qp.idxs_rev[k] = -np.ones(nu, dtype=int)
-            qp.lbu_mask[k] = np.ones(nu)
-            qp.ubu_mask[k] = np.ones(nu)
-            qp.lbx_mask[k] = np.array([])
-            qp.ubx_mask[k] = np.array([])
-
-            qp.Q[k] = self.Q
-            qp.q[k] = -self.Q @ self.x_ref
-            qp.R[k] = self.R
-            qp.r[k] = -self.R @ self.u_ref
-            qp.S[k] = np.zeros((nu, nx))
-
-        qp.Q[N] = self.Qf
-        qp.q[N] = -self.Qf @ self.x_ref
-        qp.lbx[N] = np.array([])
-        qp.ubx[N] = np.array([])
-        qp.idxb[N] = np.array([], dtype=int)
-        qp.idxs_rev[N] = np.array([], dtype=int)
-        qp.lbu_mask[N] = np.array([])
-        qp.ubu_mask[N] = np.array([])
-        qp.lbx_mask[N] = np.array([])
-        qp.ubx_mask[N] = np.array([])
-
-        # stage 0 has both the fixed initial state (x_0 == measured state,
-        # as an equality bound) and the input bounds: idxb indexes into the
-        # combined [u_0; x_0] stage vector, so x indices are offset by nu
-        x0 = np.array(self.lbg[:nx])
-        qp.idxb[0] = np.concatenate([np.arange(nu), nu + np.arange(nx)])
-        qp.lbu[0] = -self.u_max * np.ones(nu)
-        qp.ubu[0] = self.u_max * np.ones(nu)
-        qp.lbx[0] = x0
-        qp.ubx[0] = x0
-        qp.idxs_rev[0] = -np.ones(nu + nx, dtype=int)
-        qp.lbu_mask[0] = np.ones(nu)
-        qp.ubu_mask[0] = np.ones(nu)
-        qp.lbx_mask[0] = np.ones(nx)
-        qp.ubx_mask[0] = np.ones(nx)
-        qp.idxe[0] = nu + np.arange(nx)  # only the x part is an equality bound
+            nx_k = int(self.sampler.nx[k])
+            nx_k1 = int(self.sampler.nx[k + 1])
+            nu_k = int(self.sampler.nu[k])
+            
+            A_k = self.sampler.dynamics_matrix[k][:nx_k1, :nx_k]
+            B_k = self.sampler.dynamics_matrix[k][:nx_k1, nx_k:nx_k + nu_k]
+            qp.A[k] = A_k
+            qp.B[k] = B_k
+            qp.b[k] = self.sampler.dynamics_vector[k]  # affine term is the dynamics vector (linearized dynamics)
+            
+        # constraints
+        for k in range(N):
+            nx_k = int(self.sampler.nx[k])
+            nu_k = int(self.sampler.nu[k])
+            
+            C_k = np.vstack([
+                self.sampler.eq_constr_matrix[k][:,:nx_k],
+                self.sampler.ineq_constr_matrix[k][:,:nx_k]
+            ])
+            D_k = np.vstack([
+                self.sampler.eq_constr_matrix[k][:,nx_k:nx_k+nu_k],
+                self.sampler.ineq_constr_matrix[k][:,nx_k:nx_k+nu_k]
+            ])
+            lg_k = np.vstack([
+                self.sampler.eq_constr_vec[k],
+                self.sampler.lb[k]
+            ])
+            ug_k = np.vstack([
+                self.sampler.eq_constr_vec[k],
+                self.sampler.ub[k]
+            ])
+            qp.C[k] = C_k
+            qp.D[k] = D_k
+            qp.lg[k] = lg_k
+            qp.ug[k] = ug_k
+            qp.idxs_rev[k] = -np.ones(C_k.shape[0], dtype=int)
+            qp.lg_mask[k] = np.ones(C_k.shape[0])
+            qp.ug_mask[k] = np.ones(C_k.shape[0])
+            
+        # terminal constraints
+        nx_N = int(self.sampler.nx[N])
+        C_N = np.vstack([
+            self.sampler.eq_constr_matrix[N][:,:nx_N],
+            self.sampler.ineq_constr_matrix[N][:,:nx_N]
+        ])
+        lg_N = np.vstack([
+            self.sampler.eq_constr_vec[N],
+            self.sampler.lb[N]
+        ])
+        ug_N = np.vstack([
+            self.sampler.eq_constr_vec[N],
+            self.sampler.ub[N]
+        ])
+        qp.C[N] = C_N
+        qp.lg[N] = lg_N
+        qp.ug[N] = ug_N
+        qp.idxs_rev[N] = -np.ones(C_N.shape[0], dtype=int)
+        qp.lg_mask[N] = np.ones(C_N.shape[0])
+        qp.ug_mask[N] = np.ones(C_N.shape[0])
+        
+        # cost matrices
+        for k in range(N+1):
+            nx_k = int(self.sampler.nx[k])
+            nu_k = int(self.sampler.nu[k])
+            Q_k = self.sampler.quadratic_cost[k][:nx_k, :nx_k]
+            q_k = self.sampler.linear_cost[k][:nx_k].flatten()
+            R_k = self.sampler.quadratic_cost[k][nx_k:nx_k+nu_k, nx_k:nx_k+nu_k]
+            r_k = self.sampler.linear_cost[k][nx_k:nx_k+nu_k].flatten()
+            S_k = self.sampler.quadratic_cost[k][:nx_k, nx_k:nx_k+nu_k].T
+            qp.Q[k] = Q_k
+            qp.q[k] = q_k
+            qp.R[k] = R_k
+            qp.r[k] = r_k
+            qp.S[k] = S_k
+        
+        # terminal cost
+        nx_N = int(self.sampler.nx[N])
+        Q_N = self.sampler.quadratic_cost[N][:nx_N, :nx_N]
+        q_N = self.sampler.linear_cost[N][:nx_N].flatten()
+        qp.Q[N] = Q_N
+        qp.q[N] = q_N
 
         self.ocp_acados = qp
-        return qp
+        self.generated = True
+        
+        return

@@ -41,6 +41,7 @@ def plot_time_per_iteration(logger, **kwargs):
                 markersize=4, label=solver_name,
                 color=style.get('color'), linestyle=style.get('linestyle', 'solid'))
 
+    ax.set_yscale('log')
     ax.set_xlabel('MPC iteration')
     ax.set_ylabel(f'{time_field} [s]')
     ax.set_title('Solver computation time per MPC iteration')

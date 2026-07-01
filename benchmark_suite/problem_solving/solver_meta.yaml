@@ -35,8 +35,8 @@ casadi_plugin_name:
 
 solver_opts:
   fatrop: {'print_level':0, 'tol':1.0e-7}
-  fatrop-opti: {'print_level':5, 'tol':1.0e-7, 'qp':True, 'max_iter':500}
-  fatrop-qp: {'print_level':5, 'tol':1.0e-7, 'max_iter':500, 'qp':True}
+  fatrop-opti: {'print_level':0, 'tol':1.0e-7, 'qp':True, 'max_iter':500}
+  fatrop-qp: {'print_level':0, 'tol':1.0e-7, 'max_iter':500, 'qp':True}
   hpipm-speed-none: {'tolerance':1.0e-7, 'max_iter':500}
   hpipm-speed-partial: {'tolerance':1.0e-7, 'max_iter':500}
   hpipm-speed-full: {'tolerance':1.0e-7, 'max_iter':500}
