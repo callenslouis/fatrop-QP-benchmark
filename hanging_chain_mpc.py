@@ -1,0 +1,125 @@
+"""
+NMPC of a hanging chain of masses connected by springs.
+
+Model:   Wirsching, Bock, Diehl, "Fast NMPC of a chain of masses connected
+         by springs", IEEE CACSD 2006.
+Example: reproduces the closed-loop NMPC benchmark used in
+         Frison et al., "HPIPM: a high-performance quadratic programming
+         framework for model predictive control", IFAC 2020.
+
+At every MPC sampling time a single QP approximation of the NMPC problem
+is built (RTI-style: dynamics linearized around the shifted previous
+solution, quadratic tracking objective evaluated exactly) and solved with
+several QP solvers via `benchmark_suite`. Results are logged with the
+`Logger` and each solver's timing/accuracy is compared exactly as for the
+random-QP benchmarks; in addition, the closed-loop chain trajectory is
+plotted (as in the HPIPM paper).
+"""
+
+import numpy as np
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
+
+from benchmark_suite import *
+from benchmark_suite.problem_generation.hanging_chain_generator import (
+    ChainMassModel, HangingChainQPGenerator)
+
+# ---------------------------------------------------------------------
+# problem setup
+# ---------------------------------------------------------------------
+N_MASS = 5          # number of free masses (last one is velocity controlled)
+N_HORIZON = 10       # MPC prediction horizon
+TS = 0.2             # sampling time [s]
+N_SIM = 40           # number of closed-loop MPC steps
+
+model = ChainMassModel(n_mass=N_MASS, Ts=TS)
+
+wall_pos = model.wall_pos
+p_last_rest = wall_pos + np.array([(N_MASS) * model.L, 0.0, 0.0])
+p_last_target = p_last_rest + np.array([1.0, 0.0, 0.0])
+
+x_rest = model.compute_equilibrium(p_last_rest)
+x_ref = model.compute_equilibrium(p_last_target, x_guess=x_rest[:-3])
+u_ref = np.zeros(model.nu)
+
+qp_gen = HangingChainQPGenerator(model, N=N_HORIZON)
+
+# ---------------------------------------------------------------------
+# solver suite
+# ---------------------------------------------------------------------
+suite = SolverSuite(['qrqp'])
+suite.add_hpipm_variants(modes=['speed', 'balance'], condensing=['none', 'partial'])
+logger = Logger(reference_solver='qrqp')
+
+# ---------------------------------------------------------------------
+# closed loop MPC simulation
+# ---------------------------------------------------------------------
+x_sim = [x_rest.copy()]
+u_sim = []
+
+x_lin = [x_rest.copy() for _ in range(N_HORIZON + 1)]
+u_lin = [u_ref.copy() for _ in range(N_HORIZON)]
+
+for step in range(N_SIM):
+    x_curr = x_sim[-1]
+
+    qp_gen.generate(x_curr, x_ref, u_ref, x_lin, u_lin)
+    qp_gen.generate_acados()
+    suite.solve(qp_gen)
+    logger.log(suite)
+
+    ref_solver = suite.solvers['qrqp']
+    if ref_solver.x_sol is None:
+        raise RuntimeError(f"Reference solver failed to solve MPC step {step}")
+    x_traj, u_traj = qp_gen.extract_trajectory(ref_solver.x_sol)
+
+    u0 = u_traj[0]
+    x_next = np.asarray(model.f_disc(x_curr, u0)).flatten()
+
+    x_sim.append(x_next)
+    u_sim.append(u0)
+
+    # warm start next QP by shifting the solution by one stage
+    x_lin = x_traj[1:] + [x_traj[-1]]
+    u_lin = u_traj[1:] + [u_traj[-1]]
+
+    print(f"MPC step {step+1:3d}/{N_SIM}  "
+          f"||x-x_ref|| = {np.linalg.norm(x_next - x_ref):.4e}")
+
+logger.print_summary()
+logger.print_all_error_messages()
+
+# ---------------------------------------------------------------------
+# post-processing: solver benchmark plots (one "problem" per MPC step)
+# ---------------------------------------------------------------------
+plot_time_profile(logger, time_field='t_total', show=False, save=True)
+plot_rel_error_distribution(logger, show=False, save=True)
+
+# ---------------------------------------------------------------------
+# chain-shape visualization
+# ---------------------------------------------------------------------
+def chain_positions(x, model):
+    p, _ = model.unpack(x)
+    pts = [model.wall_pos] + [np.asarray(pi).flatten() for pi in p]
+    return np.array(pts)
+
+fig = plt.figure(figsize=(8, 6))
+ax = fig.add_subplot(111, projection='3d')
+
+snapshot_idx = np.linspace(0, len(x_sim) - 1, 6, dtype=int)
+colors = plt.cm.viridis(np.linspace(0, 1, len(snapshot_idx)))
+for c, idx in zip(colors, snapshot_idx):
+    pts = chain_positions(x_sim[idx], model)
+    ax.plot(pts[:, 0], pts[:, 1], pts[:, 2], '-o', color=c, label=f"step {idx}")
+
+pts_ref = chain_positions(x_ref, model)
+ax.plot(pts_ref[:, 0], pts_ref[:, 1], pts_ref[:, 2], 'k--x', label="reference")
+
+ax.set_xlabel('x [m]')
+ax.set_ylabel('y [m]')
+ax.set_zlabel('z [m]')
+ax.set_title(f'Hanging chain NMPC ({N_MASS} masses)')
+ax.legend(loc='upper left', fontsize=8)
+plt.tight_layout()
+plt.savefig("benchmark_suite/output/hanging_chain_trajectory.png", dpi=300)
+plt.show()
