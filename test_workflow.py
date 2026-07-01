@@ -1,17 +1,18 @@
 from benchmark_suite import *
 from tqdm import tqdm
 
-USE_LAST_SEED = 1
-og = OptiGenerator(USE_LAST_SEED)
+USE_LAST_SEED = 0
+SAVE_SEED = 0
+og = OptiGenerator(USE_LAST_SEED, SAVE_SEED)
 og.generate()
 og.generate_acados()
 
-nb_problems = 1
+nb_problems = 100
 SILENT = True if nb_problems > 10 else 0
 
-suite = SolverSuite(['fatrop', 'fatrop-qp'])
-# suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
-# suite.add_hpipm_variants()
+# suite = SolverSuite(['fatrop-opti', 'fatrop-qp'])
+suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
+suite.add_hpipm_variants()
 
 suite.silent = SILENT
 logger = Logger()

@@ -6,10 +6,11 @@ import os
 SEED_FILE = os.path.join(os.path.dirname(__file__), '.last_seed')
 
 class DimensionSampler():
-    def __init__(self, seed=None, use_last_seed=False):
+    def __init__(self, seed=None, use_last_seed=False, save_seed=True):
         if use_last_seed:
             seed = self._load_seed()
         self._seed = seed
+        self.save_seed = save_seed
         self.reset()
 
         # load config file
@@ -26,8 +27,9 @@ class DimensionSampler():
             return int(f.read().strip())
 
     def _save_seed(self, seed):
-        with open(SEED_FILE, 'w') as f:
-            f.write(str(seed))
+        if self.save_seed:
+            with open(SEED_FILE, 'w') as f:
+                f.write(str(seed))
             
     def reset(self):
         self.reset_dimensions()

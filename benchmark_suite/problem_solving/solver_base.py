@@ -53,9 +53,10 @@ class OptiSolver(SolverBase):
             return     
         # stats = sol.stats()
         stats = opti_f.stats()
-        print(stats.keys())
-        print(stats['return_status'])
-        print(stats['fatrop']['return_flag'])
+        # print(stats.keys())
+        # print(stats['return_status'])
+        if self.name == 'fatrop': 
+            print(stats['fatrop']['return_flag'])
         self.nb_iter = stats['iter_count']
         self.t_total = stats['t_wall_total']
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
