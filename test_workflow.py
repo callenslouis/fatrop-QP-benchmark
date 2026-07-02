@@ -11,7 +11,7 @@ nb_problems = 100
 SILENT = True if nb_problems > 10 else 0
 
 # suite = SolverSuite(['fatrop-opti', 'fatrop-qp'])
-suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
+suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
 suite.add_hpipm_variants()
 
 suite.silent = SILENT

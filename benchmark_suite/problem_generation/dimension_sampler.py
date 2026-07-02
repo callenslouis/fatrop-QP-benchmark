@@ -19,6 +19,7 @@ class DimensionSampler():
             self.config = yaml.safe_load(f)
 
         self.fixed_size = self.config['fixed_size']
+        self.regularization = float(self.config.get('hessian_regularization', 0))
 
     def _load_seed(self):
         if not os.path.exists(SEED_FILE):
@@ -173,7 +174,7 @@ class DimensionSampler():
                 self.quadratic_cost.append(
                     self.get_random_matrix(self.nx[k]+self.nu[k], 
                                         self.nx[k]+self.nu[k],
-                                        pos_def=True))
+                                        pos_def=True, regularization=self.regularization))
                 self.linear_cost.append(
                     self.get_random_matrix(1, self.nx[k]+self.nu[k]))
             
@@ -202,8 +203,7 @@ class DimensionSampler():
             shared_quadratic_cost = (
                 self.get_random_matrix(self.nx[1]+self.nu[1],
                                        self.nx[1]+self.nu[1],
-                                       pos_def=True)
-                + 0*1e4*np.eye(self.nx[1] + self.nu[1], self.nx[1] + self.nu[1]))
+                                       pos_def=True, regularization=self.regularization))
             shared_linear_cost = self.get_random_matrix(1, self.nx[1]+self.nu[1])
 
         for k in range(self.N+1):
@@ -247,7 +247,7 @@ class DimensionSampler():
                 self.quadratic_cost.append(
                     self.get_random_matrix(self.nx[k]+self.nu[k],
                                            self.nx[k]+self.nu[k],
-                                           pos_def=True)
+                                           pos_def=True, regularization=self.regularization)
                     + 0*1e4*np.eye(self.nx[k] + self.nu[k], self.nx[k] + self.nu[k]))
             self.linear_cost.append(
                 shared_linear_cost if is_shared_stage else
@@ -263,6 +263,7 @@ class DimensionSampler():
         if positive_definite:
             assert m == n
             result = result.T @ result
+            result += self.regularization * np.eye(m)
             
             eigen_values, _ = np.linalg.eig(result)
             assert len(eigen_values) == 0 or min(eigen_values) > 0

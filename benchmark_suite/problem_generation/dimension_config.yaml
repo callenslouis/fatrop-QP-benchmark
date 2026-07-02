@@ -2,6 +2,8 @@ dummy_mode: False
 simple_problem: False
 fixed_size: True
 
+hessian_regularization: 1e2
+
 lower_bounds:
   N: 5
   nx: 2

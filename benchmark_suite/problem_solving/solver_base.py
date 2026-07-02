@@ -55,14 +55,15 @@ class OptiSolver(SolverBase):
         stats = opti_f.stats()
         # print(stats.keys())
         # print(stats['return_status'])
-        if self.name == 'fatrop': 
-            print(stats['fatrop']['return_flag'])
         self.nb_iter = stats['iter_count']
         self.t_total = stats['t_wall_total']
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
         self.return_status = stats['unified_return_status']
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
-            self.err_msg = self.return_status
+            if self.name == 'fatrop': 
+                self.err_msg = stats['fatrop']['return_flag']
+            else:
+                self.err_msg = self.return_status
         # self.x_sol = sol.value(opti_generator.opti.x)
         # self.obj_val = sol.value(opti_generator.opti.f)
         self.x_sol = x_sol
@@ -104,7 +105,6 @@ class QpsolSolver(SolverBase):
             self.t_total = None
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
-        print(stats)
         self.x_sol = x_sol
         self.obj_val = opti_generator.get_obj_val(self.x_sol)
         

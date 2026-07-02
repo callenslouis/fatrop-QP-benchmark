@@ -31,9 +31,9 @@ SILENT = True
 # problem setup
 # ---------------------------------------------------------------------
 N_MASS = 5          # number of free masses (last one is velocity controlled)
-N_HORIZON = 10       # MPC prediction horizon
+N_HORIZON = 5       # MPC prediction horizon
 TS = 0.1             # sampling time [s]
-N_SIM = 40           # number of closed-loop MPC steps
+N_SIM = 60           # number of closed-loop MPC steps
 
 model = ChainMassModel(n_mass=N_MASS, Ts=TS)
 
@@ -50,10 +50,10 @@ qp_gen = HangingChainQPGenerator(model, N=N_HORIZON)
 # ---------------------------------------------------------------------
 # solver suite
 # ---------------------------------------------------------------------
-suite = SolverSuite(['ipopt', 'fatrop', 'fatrop-qp', 'fatrop-opti', 'proxqp', 'osqp'])#, 'qpoases'])
-# suite.add_hpipm_variants()
+suite = SolverSuite(['ipopt', 'ipopt-accurate', 'fatrop', 'fatrop-qp', 'fatrop-opti', 'proxqp', 'osqp'])#, 'qpoases'])
+suite.add_hpipm_variants()
 suite.silent = SILENT
-logger = Logger(reference_solver='ipopt')
+logger = Logger(reference_solver='ipopt-accurate')
 
 # ---------------------------------------------------------------------
 # closed loop MPC simulation
@@ -70,7 +70,7 @@ def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin, override_control=Non
     suite.solve(qp_gen)
     logger.log(suite)
 
-    ref_solver = suite.solvers['ipopt']
+    ref_solver = suite.solvers['ipopt-accurate']
     if ref_solver.x_sol is None:
         raise RuntimeError(f"Reference solver failed to solve MPC step {step}")
     x_traj, u_traj = qp_gen.extract_trajectory(ref_solver.x_sol)
@@ -152,6 +152,14 @@ def update(frame):
     ax.set_ylabel('y [m]')
     ax.set_zlabel('z [m]')
     ax.set_title(f'Hanging chain NMPC ({N_MASS} masses)')
+    
+    # fix limits
+    ax.set_xlim([-0.5, 3.0])
+    ax.set_ylim([-1.0, 1.0])
+    ax.set_zlim([-1.0, 1.0])
+    
+    # equal aspect ratio
+    ax.set_box_aspect([1, 1, 1])
 
 frame_times = np.linspace(0, N_SIM * TS + 0.5, N_SIM + 1)
 ani = FuncAnimation(fig, update, frames=frame_times, interval=500)

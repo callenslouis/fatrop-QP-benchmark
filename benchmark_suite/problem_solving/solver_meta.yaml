@@ -1,6 +1,7 @@
 casadi_interface_type:
   default: 'qpsol'
   ipopt: 'opti'
+  ipopt-accurate: 'opti'
   fatrop-opti: 'opti'
   fatrop: 'qpsol'
   fatrop-qp: 'qpsol'
@@ -20,6 +21,7 @@ casadi_interface_type:
 casadi_plugin_name:
   fatrop-opti: 'fatrop'
   fatrop-qp: 'fatrop'
+  ipopt-accurate: 'ipopt'
   hpipm-speed-none: 'hpipm'
   hpipm-speed-partial: 'hpipm'
   hpipm-speed-full: 'hpipm'
@@ -54,6 +56,13 @@ solver_opts:
   ipopt: {
     'print_level':0,
     'tol':1.0e-7,
+    'hessian_constant': 'yes',
+    'jac_d_constant': 'yes',
+    'jac_c_constant': 'yes'
+  }
+  ipopt-accurate: {
+    'print_level':0,
+    'tol':1.0e-9,
     'hessian_constant': 'yes',
     'jac_d_constant': 'yes',
     'jac_c_constant': 'yes'

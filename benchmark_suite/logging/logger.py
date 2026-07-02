@@ -3,7 +3,7 @@ import pandas as pd
 
 
 class Logger():
-    def __init__(self, reference_solver='ipopt'):
+    def __init__(self, reference_solver='ipopt-accurate'):
         self.records = []
         self.problem_idx = -1
         self.reference_solver = reference_solver

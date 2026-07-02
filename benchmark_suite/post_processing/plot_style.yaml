@@ -21,7 +21,7 @@ families:
   qpoases: "#e377c2"
   daqp: "#7f7f7f"
   proxqp: "darkred"
-  ipopt: "black"
+  ipopt: "#d62728"
 
 linestyle_map:
   qp: dashed
