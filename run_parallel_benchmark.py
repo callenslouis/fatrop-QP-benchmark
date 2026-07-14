@@ -1,6 +1,7 @@
 from benchmark_suite import *
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from tqdm import tqdm
+import multiprocessing
 import os
 
 nb_workers = 4
@@ -17,12 +18,13 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('MKL_NUM_THREADS', '1')
 
 
-def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, silent):
+def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, silent, progress_queue):
     """
     Runs entirely inside a worker process: builds its own OptiGenerator and
     SolverSuite (native solver state / RNG / stdout redirection must not be
     shared across processes), solves nb_problems problems, and returns a
-    Logger with the results.
+    Logger with the results. Pushes a (worker_id, 1) tick to progress_queue
+    after each problem so the main process can update a per-worker bar.
     """
     og = OptiGenerator(use_last_seed=False, save_seed=False)
     og.sampler._seed = seed  # deterministic, distinct seed per worker
@@ -39,15 +41,18 @@ def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, s
         og.generate_acados()
         suite.solve(og)
         logger.log(suite)
+        progress_queue.put((worker_id, 1))
 
     return worker_id, logger
 
 
 if __name__ == "__main__":
     base_seed = 12345
-    futures_meta = {}
 
     combined_logger = Logger()
+
+    manager = multiprocessing.Manager()
+    progress_queue = manager.Queue()
 
     with ProcessPoolExecutor(max_workers=nb_workers) as executor:
         futures = {}
@@ -55,16 +60,34 @@ if __name__ == "__main__":
             seed = base_seed + worker_id
             fut = executor.submit(
                 run_worker, worker_id, seed, nb_problems_per_worker,
-                solver_names, add_hpipm_variants, SILENT,
+                solver_names, add_hpipm_variants, SILENT, progress_queue,
             )
             futures[fut] = worker_id
 
+        # one stacked bar per worker, pinned to its own terminal row
+        bars = [
+            tqdm(total=nb_problems_per_worker, position=i, desc=f"worker {i}")
+            for i in range(nb_workers)
+        ]
+
         worker_loggers = [None] * nb_workers
-        with tqdm(total=nb_workers * nb_problems_per_worker) as pbar:
-            for fut in as_completed(futures):
+        pending = set(futures)
+        while pending:
+            # short poll interval so bars stay live between completions
+            done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+
+            while not progress_queue.empty():
+                worker_id, n = progress_queue.get()
+                bars[worker_id].update(n)
+
+            for fut in done:
                 worker_id, logger = fut.result()
                 worker_loggers[worker_id] = logger
-                pbar.update(nb_problems_per_worker)
+                bars[worker_id].n = nb_problems_per_worker
+                bars[worker_id].refresh()
+
+        for bar in bars:
+            bar.close()
 
     # merge per-worker loggers into one combined logger, remapping each
     # worker-local problem index to a unique contiguous index (Logger.log
