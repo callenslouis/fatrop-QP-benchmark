@@ -7,12 +7,14 @@ og = OptiGenerator(USE_LAST_SEED, SAVE_SEED)
 og.generate()
 og.generate_acados()
 
-nb_problems = 100
+nb_problems = 1
 SILENT = True if nb_problems > 10 else 0
 
+suite = SolverSuite(['piqp', 'fatrop-qp', 'fatrop', 'fatrop-opti'])
+# suite = SolverSuite(['fatrop', 'fatrop-qp', 'piqp', 'ipopt', 'ipopt-accurate', 'qpoases', 'proxqp', 'osqp'])
 # suite = SolverSuite(['fatrop-opti', 'fatrop-qp'])
-suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp'])
-suite.add_hpipm_variants()
+# suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp', 'piqp'])
+# suite.add_hpipm_variants()
 
 suite.silent = SILENT
 logger = Logger()

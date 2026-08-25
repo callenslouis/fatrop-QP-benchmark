@@ -68,6 +68,7 @@ solver_opts:
     'jac_c_constant': 'yes'
   }
   proxqp: {'eps_rel':1.0e-7}
+  piqp: {'eps_rel':1.0e-7}
 
 extra_casadi_opts:
   # for qpoases, solver options do not need to be in a 'qpoases' dictionary

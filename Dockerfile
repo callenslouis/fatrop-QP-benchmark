@@ -57,7 +57,7 @@ RUN make install -j$(nproc)
 WORKDIR /
 RUN git clone https://github.com/casadi/casadi.git
 WORKDIR /casadi
-RUN git checkout nightly-fatropv1 || true
+# RUN git checkout nightly-fatropv1 || true
 
 # add casadi printing patch
 COPY patches/ /tmp/patches/
@@ -90,6 +90,7 @@ RUN cmake ..  \
     -DWITH_BUILD_PROXQP=ON \
     -DWITH_BUILD_EIGEN3=ON \
     -DWITH_PIQP=ON \
+    -DWITH_BUILD_PIQP=ON \
     -DWITH_SLEQP=OFF \
     -DWITH_DAQP=ON \
     -DWITH_BUILD_DAQP=ON \
@@ -101,7 +102,7 @@ RUN cmake ..  \
     -DCMAKE_BUILD_TYPE=Release
 
 # Install
-RUN make -j$(nproc)
+RUN make
 RUN make install -j$(nproc)
 
 # Set LD_LIBRARY_PATH so CasADi plugins can be found at runtime
@@ -143,8 +144,8 @@ ENV LD_LIBRARY_PATH=/solvers/acados/lib:$LD_LIBRARY_PATH
 
 # Some useful python packages
 WORKDIR /
-RUN pip install matplotlib numpy scipy pyyaml pandas zstandard
+RUN pip install matplotlib numpy scipy pyyaml pandas zstandard tqdm
 
 # Get Claude code
-RUN curl -fsSL https://claude.ai/install.sh | bash
-RUN export PATH="$HOME/.local/bin:$PATH"
+# RUN curl -fsSL https://claude.ai/install.sh | bash
+# RUN export PATH="$HOME/.local/bin:$PATH"

@@ -41,7 +41,6 @@ class OptiSolver(SolverBase):
                                                  ['x', 'obj'])
         try:
             start_time = time.time()
-            # sol = opti_generator.opti.solve()
             res = opti_f()
             x_sol = res['x'].full().flatten()
             obj_val = res['obj'].full().flatten()[0]

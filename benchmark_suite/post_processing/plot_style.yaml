@@ -22,6 +22,7 @@ families:
   daqp: "#7f7f7f"
   proxqp: "darkred"
   ipopt: "#d62728"
+  ipqp: "#9467bd"
 
 linestyle_map:
   qp: dashed
