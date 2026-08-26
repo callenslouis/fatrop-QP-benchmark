@@ -211,17 +211,7 @@ index 463fdc13d..7624f09e0 100644
  }
  
  // C-REPLACE "const_cast<T1*>" "(T1*)"
-@@ -299,7 +302,9 @@ fatrop_int casadi_fatrop_eval_BAbt(const double *states_kp1, const double *input
-   const T1* lbg_k = d_nlp->lbz+p->nlp->nx+p->AB[k].offset_r;
-   const T1* g_k = d->g+p->AB[k].offset_r;
-   casadi_int i;
-+  std::cout << "calling blasfeo_pack_tran_dmat for BAbt[" << k << "] with dimensions: " << p->nx[k+1] << " x " << p->nx[k] << " (true dimensions: " << res->m << " x " << res->n << ")" << std::endl;
-   blasfeo_pack_tran_dmat(p->nx[k+1], p->nx[k], d->AB+p->AB_offsets[k], p->nx[k+1], res, p->nu[k], 0);
-+  std::cout << "done" << std::endl;
-   blasfeo_pack_tran_dmat(p->nx[k+1], p->nu[k], d->AB+p->AB_offsets[k]+p->nx[k]*p->nx[k+1], p->nx[k+1], res, 0, 0);
- 
-   for (i=0; i<p->nx[k+1]; ++i) {
-@@ -407,26 +412,34 @@ fatrop_int casadi_fatrop_full_eval_lag_hess(
+@@ -407,26 +410,34 @@ fatrop_int casadi_fatrop_full_eval_lag_hess(
      }
    }
  
@@ -276,7 +266,7 @@ index 463fdc13d..7624f09e0 100644
  }
  
  // SYMBOL "fatrop_eval_Ggt"
-@@ -532,7 +545,7 @@ fatrop_int  casadi_fatrop_eval_Ggt_ineq(
+@@ -532,7 +543,7 @@ fatrop_int  casadi_fatrop_eval_Ggt_ineq(
  template<typename T1>
  fatrop_int casadi_fatrop_full_eval_constr_jac(const double* primal_data, const double* stageparams_p, const double* globalparams_p,
              struct blasfeo_dmat* BAbt_p, struct blasfeo_dmat* Ggt_p, struct blasfeo_dmat* Ggt_ineq_p, const struct FatropOcpCDims* s, void* user_data) {
@@ -285,7 +275,7 @@ index 463fdc13d..7624f09e0 100644
    casadi_fatrop_data<T1>* d = static_cast< casadi_fatrop_data<T1>* >(user_data);
    const casadi_fatrop_prob<T1>* p = d->prob;
    casadi_nlpsol_data<T1>* d_nlp = d->nlp;
-@@ -555,43 +568,52 @@ fatrop_int casadi_fatrop_full_eval_constr_jac(const double* primal_data, const d
+@@ -555,43 +566,52 @@ fatrop_int casadi_fatrop_full_eval_constr_jac(const double* primal_data, const d
      }
    }
  
