@@ -1,5 +1,5 @@
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
-index 0b9d0eb83..0bcd9de73 100644
+index 0b9d0eb83..36fb2333d 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 +++ b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 @@ -98,6 +98,8 @@ namespace casadi {
@@ -11,7 +11,7 @@ index 0b9d0eb83..0bcd9de73 100644
        } else if (op.first=="structure_detection") {
          std::string v = op.second;
          if (v=="auto") {
-@@ -374,10 +376,28 @@ namespace casadi {
+@@ -374,10 +376,44 @@ namespace casadi {
      return stats;
    }
  
@@ -28,6 +28,22 @@ index 0b9d0eb83..0bcd9de73 100644
 +    m->BAbtk_scratch.clear();
 +    m->Ggtk_scratch.clear();
 +    m->Ggt_ineqk_scratch.clear();
++    for (auto& v : m->v_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->r_BAbt_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->r_Ggt_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->r_Ggt_ineq_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->lam_dyn_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->lam_g_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->lam_g_ineq_scratch) blasfeo_free_dvec(&v);
++    for (auto& v : m->r_rsqrqt_scratch) blasfeo_free_dvec(&v);
++    m->v_scratch.clear();
++    m->r_BAbt_scratch.clear();
++    m->r_Ggt_scratch.clear();
++    m->r_Ggt_ineq_scratch.clear();
++    m->lam_dyn_scratch.clear();
++    m->lam_g_scratch.clear();
++    m->lam_g_ineq_scratch.clear();
++    m->r_rsqrqt_scratch.clear();
 +    m->rsqrqt_scratch_valid.clear();
 +    m->rsqrqt_scratch_allocated = false;
 +  }
@@ -40,10 +56,88 @@ index 0b9d0eb83..0bcd9de73 100644
    }
  
    Sparsity FatropConicInterface::blocksparsity(casadi_int rows, casadi_int cols,
-@@ -525,6 +545,49 @@ namespace casadi {
-     return 0;
+@@ -479,6 +515,52 @@ namespace casadi {
+     return data->solver->N_+1;
    }
  
++  // Ensures m->{BAbtk,Ggtk,Ggt_ineqk}_scratch and the per-stage vector scratch (v_scratch,
++  // r_{BAbt,Ggt,Ggt_ineq}_scratch, lam_{dyn,g,g_ineq}_scratch) are allocated and sized for the
++  // current QP (lazily, on first use per solve - stage eq/ineq counts are only known once
++  // casadi_fatrop_conic_solve has classified the constraints). Called before any use of the
++  // scratch buffers, from every eval_BAbt/eval_Ggt(_ineq)/eval_RSQrqt family function and their
++  // _rhs counterparts, since fatrop may reach any of them first depending on call order.
++  void ensure_rsqrqt_scratch(FatropConicMemory* m, const casadi_fatrop_conic_prob<double>* p,
++      const casadi_int N) {
++    if (m->rsqrqt_scratch_allocated) return;
++    auto d = &m->d;
++    m->BAbtk_scratch.resize(N);
++    m->Ggtk_scratch.resize(N+1);
++    m->Ggt_ineqk_scratch.resize(N+1);
++    m->rsqrqt_scratch_valid.assign(N+1, false);
++    m->v_scratch.resize(N+1);
++    m->r_BAbt_scratch.resize(N);
++    m->r_Ggt_scratch.resize(N+1);
++    m->r_Ggt_ineq_scratch.resize(N+1);
++    m->lam_dyn_scratch.resize(N);
++    m->lam_g_scratch.resize(N+1);
++    m->lam_g_ineq_scratch.resize(N+1);
++    m->r_rsqrqt_scratch.resize(N+1);
++    for (casadi_int k=0; k<=N; ++k) {
++      int n_a_eq = d->a_eq_idx[k+1]-d->a_eq_idx[k];
++      int n_x_eq = d->x_eq_idx[k+1]-d->x_eq_idx[k];
++      int ng_eq = n_a_eq+n_x_eq;
++      int n_a_ineq = d->a_ineq_idx[k+1]-d->a_ineq_idx[k];
++      int n_x_ineq = d->x_ineq_idx[k+1]-d->x_ineq_idx[k];
++      int ng_ineq = n_a_ineq+n_x_ineq;
++      if (k<N) {
++        blasfeo_allocate_dmat(p->nx[k]+p->nu[k]+1, p->nx[k+1], &m->BAbtk_scratch[k]);
++        blasfeo_allocate_dvec(p->nx[k+1], &m->r_BAbt_scratch[k]);
++        blasfeo_allocate_dvec(p->nx[k+1], &m->lam_dyn_scratch[k]);
++      }
++      blasfeo_allocate_dmat(p->nx[k]+p->nu[k]+1, ng_eq, &m->Ggtk_scratch[k]);
++      blasfeo_allocate_dmat(p->nx[k]+p->nu[k]+1, ng_ineq, &m->Ggt_ineqk_scratch[k]);
++      blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &m->v_scratch[k]);
++      blasfeo_allocate_dvec(ng_eq, &m->r_Ggt_scratch[k]);
++      blasfeo_allocate_dvec(ng_ineq, &m->r_Ggt_ineq_scratch[k]);
++      blasfeo_allocate_dvec(ng_eq, &m->lam_g_scratch[k]);
++      blasfeo_allocate_dvec(ng_ineq, &m->lam_g_ineq_scratch[k]);
++      blasfeo_allocate_dvec(p->nx[k]+p->nu[k], &m->r_rsqrqt_scratch[k]);
++    }
++    m->rsqrqt_scratch_allocated = true;
++  }
++
+   fatrop_int eval_BAbt(const double *states_kp1, const double *inputs_k,
+       const double *states_k, const double *stage_params_k,
+       const double *global_params, MAT *res, const fatrop_int k, void* user_data) {
+@@ -487,6 +569,7 @@ namespace casadi {
+     double one = 1.0;
+     auto d = &m->d;
+     auto p = d->prob;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
+     casadi_qp_data<double>* d_qp = d->qp;
+     blasfeo_pack_tran_dmat(p->nx[k+1], p->nx[k],
+       d->AB+p->AB_offsets[k], p->nx[k+1], res, p->nu[k], 0);
+@@ -495,9 +578,8 @@ namespace casadi {
+     blasfeo_pack_dmat(1, p->nx[k+1], const_cast<double*>(d_qp->lba+p->AB[k].offset_r),
+       1, res, p->nx[k]+p->nu[k], 0);
+ 
+-    blasfeo_dvec v, r;
+-    blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &v);
+-    blasfeo_allocate_dvec(p->nx[k+1], &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_BAbt_scratch[k];
+     // Fill v with [u;x;1]
+     blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
+     blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
+@@ -519,8 +601,45 @@ namespace casadi {
+ 
+     blasfeo_pack_dmat(1, p->nx[k+1], get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
+ 
+-    blasfeo_free_dvec(&v);
+-    blasfeo_free_dvec(&r);
++    return 0;
++  }
++
 +  // Right-hand-side-only counterpart to eval_BAbt: the block packed into res by a prior
 +  // eval_BAbt call for this physical buffer is constant (QP), so only the trailing
 +  // right-hand-side row (which depends on the current states_k/inputs_k/states_kp1) is
@@ -56,10 +150,10 @@ index 0b9d0eb83..0bcd9de73 100644
 +    double one = 1.0;
 +    auto d = &m->d;
 +    auto p = d->prob;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
 +
-+    blasfeo_dvec v, r;
-+    blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &v);
-+    blasfeo_allocate_dvec(p->nx[k+1], &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_BAbt_scratch[k];
 +    // Fill v with [u;x;1]
 +    blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
 +    blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
@@ -80,20 +174,38 @@ index 0b9d0eb83..0bcd9de73 100644
 +    }
 +
 +    blasfeo_pack_dmat(1, p->nx[k+1], get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
-+
-+    blasfeo_free_dvec(&v);
-+    blasfeo_free_dvec(&r);
-+
+ 
+     return 0;
+   }
+@@ -540,6 +659,7 @@ casadi_int i, column;
+     auto d = &m->d;
+     auto p = d->prob;
+     casadi_qp_data<double>* d_qp = d->qp;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
+ 
+     int n_a_eq = d->a_eq_idx[k+1]-d->a_eq_idx[k];
+     int n_x_eq = d->x_eq_idx[k+1]-d->x_eq_idx[k];
+@@ -573,9 +693,8 @@ casadi_int i, column;
+     }
+ 
+     // Second part
+-    blasfeo_dvec v, r;
+-    blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &v);
+-    blasfeo_allocate_dvec(ng_eq, &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_Ggt_scratch[k];
+     // Fill v with [u;x;1]
+     blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
+     blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
+@@ -591,8 +710,48 @@ casadi_int i, column;
+ 
+     blasfeo_pack_dmat(1, ng_eq, get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
+ 
+-    blasfeo_free_dvec(&v);
+-    blasfeo_free_dvec(&r);
 +    return 0;
 +  }
 +
- 
-   fatrop_int eval_Ggt(
-       const double *inputs_k,
-@@ -597,6 +660,52 @@ casadi_int i, column;
-     return 0;
-   }
- 
 +  // Right-hand-side-only counterpart to eval_Ggt: the block packed into res by a prior
 +  // eval_Ggt call (rows [0,nu+nx)) is constant (QP), as is the seed value (-lba/-lbx) that
 +  // eval_Ggt writes into row nu+nx before overwriting it below — both are left untouched.
@@ -111,14 +223,14 @@ index 0b9d0eb83..0bcd9de73 100644
 +    double one = 1;
 +    auto d = &m->d;
 +    auto p = d->prob;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
 +
 +    int n_a_eq = d->a_eq_idx[k+1]-d->a_eq_idx[k];
 +    int n_x_eq = d->x_eq_idx[k+1]-d->x_eq_idx[k];
 +    int ng_eq = n_a_eq+n_x_eq;
 +
-+    blasfeo_dvec v, r;
-+    blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &v);
-+    blasfeo_allocate_dvec(ng_eq, &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_Ggt_scratch[k];
 +    // Fill v with [u;x;1]
 +    blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
 +    blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
@@ -133,20 +245,38 @@ index 0b9d0eb83..0bcd9de73 100644
 +    blasfeo_unpack_dvec(ng_eq, &r, 0, get_ptr(mem), 1);
 +
 +    blasfeo_pack_dmat(1, ng_eq, get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
-+
-+    blasfeo_free_dvec(&v);
-+    blasfeo_free_dvec(&r);
-+
+ 
+     return 0;
+   }
+@@ -612,6 +771,7 @@ casadi_int i, column;
+     auto d = &m->d;
+     auto p = d->prob;
+     //casadi_qp_data<double>* d_qp = d->qp;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
+ 
+     int n_a_ineq = d->a_ineq_idx[k+1]-d->a_ineq_idx[k];
+     int n_x_ineq = d->x_ineq_idx[k+1]-d->x_ineq_idx[k];
+@@ -643,9 +803,8 @@ casadi_int i, column;
+     }
+ 
+     // Second part
+-    blasfeo_dvec v, r;
+-    blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &v);
+-    blasfeo_allocate_dvec(ng_ineq, &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_Ggt_ineq_scratch[k];
+     // Fill v with [u;x;1]
+     blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
+     blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
+@@ -660,12 +819,124 @@ casadi_int i, column;
+ 
+     blasfeo_pack_dmat(1, ng_ineq, get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
+ 
+-    blasfeo_free_dvec(&v);
+-    blasfeo_free_dvec(&r);
 +    return 0;
 +  }
 +
-   fatrop_int eval_Ggt_ineq(
-       const double *inputs_k,
-       const double *states_k,
-@@ -666,6 +775,159 @@ casadi_int i, column;
-     return 0;
-   }
- 
 +  // Right-hand-side-only counterpart to eval_Ggt_ineq: the block and seed row packed into res
 +  // by a prior eval_Ggt_ineq call are constant (QP) and left untouched; only the final gemv,
 +  // which depends on the current inputs_k/states_k, is redone.
@@ -162,14 +292,14 @@ index 0b9d0eb83..0bcd9de73 100644
 +    double zero = 0;
 +    auto d = &m->d;
 +    auto p = d->prob;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
 +
 +    int n_a_ineq = d->a_ineq_idx[k+1]-d->a_ineq_idx[k];
 +    int n_x_ineq = d->x_ineq_idx[k+1]-d->x_ineq_idx[k];
 +    int ng_ineq = n_a_ineq+n_x_ineq;
 +
-+    blasfeo_dvec v, r;
-+    blasfeo_allocate_dvec(p->nx[k]+p->nu[k]+1, &v);
-+    blasfeo_allocate_dvec(ng_ineq, &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_Ggt_ineq_scratch[k];
 +    // Fill v with [u;x;0]
 +    blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
 +    blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
@@ -183,40 +313,10 @@ index 0b9d0eb83..0bcd9de73 100644
 +    blasfeo_unpack_dvec(ng_ineq, &r, 0, get_ptr(mem), 1);
 +
 +    blasfeo_pack_dmat(1, ng_ineq, get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
-+
-+    blasfeo_free_dvec(&v);
-+    blasfeo_free_dvec(&r);
-+
-+    return 0;
-+  }
-+
-+  // Ensures m->{BAbtk,Ggtk,Ggt_ineqk}_scratch are allocated and sized for the current QP
-+  // (lazily, on first use per solve - stage eq/ineq counts are only known once
-+  // casadi_fatrop_conic_solve has classified the constraints). Called from eval_RSQrqt before
-+  // any use of the scratch buffers.
-+  void ensure_rsqrqt_scratch(FatropConicMemory* m, const casadi_fatrop_conic_prob<double>* p,
-+      const casadi_int N) {
-+    if (m->rsqrqt_scratch_allocated) return;
-+    auto d = &m->d;
-+    m->BAbtk_scratch.resize(N);
-+    m->Ggtk_scratch.resize(N+1);
-+    m->Ggt_ineqk_scratch.resize(N+1);
-+    m->rsqrqt_scratch_valid.assign(N+1, false);
-+    for (casadi_int k=0; k<=N; ++k) {
-+      int n_a_eq = d->a_eq_idx[k+1]-d->a_eq_idx[k];
-+      int n_x_eq = d->x_eq_idx[k+1]-d->x_eq_idx[k];
-+      int ng_eq = n_a_eq+n_x_eq;
-+      int n_a_ineq = d->a_ineq_idx[k+1]-d->a_ineq_idx[k];
-+      int n_x_ineq = d->x_ineq_idx[k+1]-d->x_ineq_idx[k];
-+      int ng_ineq = n_a_ineq+n_x_ineq;
-+      if (k<N)
-+        blasfeo_allocate_dmat(p->nx[k]+p->nu[k]+1, p->nx[k+1], &m->BAbtk_scratch[k]);
-+      blasfeo_allocate_dmat(p->nx[k]+p->nu[k]+1, ng_eq, &m->Ggtk_scratch[k]);
-+      blasfeo_allocate_dmat(p->nx[k]+p->nu[k]+1, ng_ineq, &m->Ggt_ineqk_scratch[k]);
-+    }
-+    m->rsqrqt_scratch_allocated = true;
-+  }
-+
+ 
+     return 0;
+   }
+ 
 +  // Shared implementation for eval_RSQrqt/eval_RSQrqt_rhs: accumulates the constraint
 +  // Jacobians' contribution (Jac^T * lam) into the (already objective-populated) right-hand-
 +  // side row of res. The BAbtk/Ggtk/Ggt_ineqk blocks are constant (QP), so they are packed
@@ -267,22 +367,19 @@ index 0b9d0eb83..0bcd9de73 100644
 +      m->rsqrqt_scratch_valid[k] = true;
 +    }
 +
-+    blasfeo_dvec lam_dyn, lam_g, lam_g_ineq;
-+    if (!last_k)
-+      blasfeo_allocate_dvec(p->nx[k+1], &lam_dyn);
-+    blasfeo_allocate_dvec(ng_eq, &lam_g);
-+    blasfeo_allocate_dvec(ng_ineq, &lam_g_ineq);
++    blasfeo_dvec& lam_g = m->lam_g_scratch[k];
++    blasfeo_dvec& lam_g_ineq = m->lam_g_ineq_scratch[k];
 +
-+    if (!last_k)
++    if (!last_k) {
++      blasfeo_dvec& lam_dyn = m->lam_dyn_scratch[k];
 +      blasfeo_pack_dvec(p->nx[k+1], const_cast<double*>(lam_dyn_k), 1, &lam_dyn, 0);
-+    blasfeo_pack_dvec(ng_eq, const_cast<double*>(lam_eq_k), 1, &lam_g, 0);
-+    blasfeo_pack_dvec(ng_ineq, const_cast<double*>(lam_eq_ineq_k), 1, &lam_g_ineq, 0);
-+
-+    if (!last_k)
 +      blasfeo_dgemv_n(p->nx[k]+p->nu[k], p->nx[k+1], 1.0, BAbtk, 0, 0,
 +        &lam_dyn, 0,
 +        1.0, r, 0,
 +        r, 0);
++    }
++    blasfeo_pack_dvec(ng_eq, const_cast<double*>(lam_eq_k), 1, &lam_g, 0);
++    blasfeo_pack_dvec(ng_ineq, const_cast<double*>(lam_eq_ineq_k), 1, &lam_g_ineq, 0);
 +
 +    blasfeo_dgemv_n(p->nx[k]+p->nu[k], ng_eq, 1.0, Ggtk, 0, 0,
 +      &lam_g, 0,
@@ -293,17 +390,12 @@ index 0b9d0eb83..0bcd9de73 100644
 +      &lam_g_ineq, 0,
 +      1.0, r, 0,
 +      r, 0);
-+
-+    if (!last_k)
-+      blasfeo_free_dvec(&lam_dyn);
-+    blasfeo_free_dvec(&lam_g);
-+    blasfeo_free_dvec(&lam_g_ineq);
 +  }
 +
    fatrop_int eval_RSQrqt(
        const double *objective_scale,
        const double *inputs_k,
-@@ -679,8 +941,6 @@ casadi_int i, column;
+@@ -679,12 +950,11 @@ casadi_int i, column;
        const fatrop_int k, void* user_data) {
      FatropUserData* data = static_cast<FatropUserData*>(user_data);
      auto m = data->mem;
@@ -312,7 +404,12 @@ index 0b9d0eb83..0bcd9de73 100644
  
      auto d = &m->d;
      auto p = d->prob;
-@@ -694,6 +954,9 @@ casadi_int i, column;
+     casadi_qp_data<double>* d_qp = d->qp;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
+     int n = p->nx[k]+p->nu[k];
+     blasfeo_pack_dmat(p->nx[k], p->nx[k],
+       d->RSQ+p->RSQ_offsets[k], n, res, p->nu[k], p->nu[k]);
+@@ -694,15 +964,17 @@ casadi_int i, column;
        d->RSQ+p->RSQ_offsets[k]+p->nx[k], n, res, 0, p->nu[k]);
      blasfeo_pack_dmat(p->nx[k], p->nu[k],
        d->RSQ+p->RSQ_offsets[k]+p->nx[k]*n, n, res, p->nu[k], 0);
@@ -322,7 +419,18 @@ index 0b9d0eb83..0bcd9de73 100644
  
      blasfeo_pack_dmat(1, p->nx[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r),
        1, res, p->nu[k]+p->nx[k], p->nu[k]);
-@@ -711,74 +974,84 @@ casadi_int i, column;
+     blasfeo_pack_dmat(1, p->nu[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r+p->nx[k]),
+       1, res, p->nu[k]+p->nx[k], 0);
+ 
+-    blasfeo_dvec r, v;
+-    blasfeo_allocate_dvec(n, &v);
+-    blasfeo_allocate_dvec(p->nx[k]+p->nu[k], &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_rsqrqt_scratch[k];
+     // Fill v with [u;x]
+     blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
+     blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
+@@ -711,76 +983,80 @@ casadi_int i, column;
        1, &r, p->nu[k]);
      blasfeo_pack_dvec(p->nu[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r+p->nx[k]),
        1, &r, 0);
@@ -367,21 +475,13 @@ index 0b9d0eb83..0bcd9de73 100644
 -      eval_BAbt(0, inputs_k, states_k, stage_params_k, global_params, &BAbtk, k, user_data);
 -    eval_Ggt(inputs_k, states_k, stage_params_k, global_params, &Ggtk, k, user_data);
 -    eval_Ggt_ineq(inputs_k, states_k, stage_params_k, global_params, &Ggt_ineqk, k, user_data);
-+    blasfeo_free_dvec(&r);
-+    blasfeo_free_dvec(&v);
++    return 0;
++  }
  
 -    if (!last_k)
 -      blasfeo_pack_dvec(p->nx[k+1], const_cast<double*>(lam_dyn_k), 1, &lam_dyn, 0);
 -    blasfeo_pack_dvec(ng_eq, const_cast<double*>(lam_eq_k), 1, &lam_g, 0);
 -    blasfeo_pack_dvec(ng_ineq, const_cast<double*>(lam_eq_ineq_k), 1, &lam_g_ineq, 0);
-+    return 0;
-+  }
- 
--    if (!last_k)
--      blasfeo_dgemv_n(p->nx[k]+p->nu[k], p->nx[k+1], 1.0, &BAbtk, 0, 0,
--        &lam_dyn, 0,
--        1.0, &r, 0,
--        &r, 0);
 +  // Right-hand-side-only counterpart to eval_RSQrqt: the Hessian block packed into res by a
 +  // prior eval_RSQrqt call for this physical buffer is constant (QP), so only the trailing
 +  // right-hand-side row (objective gradient contribution plus Jac^T * lam) is recomputed.
@@ -399,24 +499,29 @@ index 0b9d0eb83..0bcd9de73 100644
 +    FatropUserData* data = static_cast<FatropUserData*>(user_data);
 +    auto m = data->mem;
  
+-    if (!last_k)
+-      blasfeo_dgemv_n(p->nx[k]+p->nu[k], p->nx[k+1], 1.0, &BAbtk, 0, 0,
+-        &lam_dyn, 0,
+-        1.0, &r, 0,
+-        &r, 0);
++    auto d = &m->d;
++    auto p = d->prob;
++    casadi_qp_data<double>* d_qp = d->qp;
++    ensure_rsqrqt_scratch(m, p, data->solver->N_);
++    int n = p->nx[k]+p->nu[k];
+ 
 -    blasfeo_dgemv_n(p->nx[k]+p->nu[k], ng_eq, 1.0, &Ggtk, 0, 0,
 -      &lam_g, 0,
 -      1.0, &r, 0,
 -      &r, 0);
-+    auto d = &m->d;
-+    auto p = d->prob;
-+    casadi_qp_data<double>* d_qp = d->qp;
-+    int n = p->nx[k]+p->nu[k];
- 
--    blasfeo_dgemv_n(p->nx[k]+p->nu[k], ng_ineq, 1.0, &Ggt_ineqk, 0, 0,
--      &lam_g_ineq, 0,
-+    blasfeo_dvec r, v;
-+    blasfeo_allocate_dvec(n, &v);
-+    blasfeo_allocate_dvec(p->nx[k]+p->nu[k], &r);
++    blasfeo_dvec& v = m->v_scratch[k];
++    blasfeo_dvec& r = m->r_rsqrqt_scratch[k];
 +    // Fill v with [u;x]
 +    blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
 +    blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
-+
+ 
+-    blasfeo_dgemv_n(p->nx[k]+p->nu[k], ng_ineq, 1.0, &Ggt_ineqk, 0, 0,
+-      &lam_g_ineq, 0,
 +    blasfeo_pack_dvec(p->nx[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r),
 +      1, &r, p->nu[k]);
 +    blasfeo_pack_dvec(p->nu[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r+p->nx[k]),
@@ -444,15 +549,17 @@ index 0b9d0eb83..0bcd9de73 100644
 -      blasfeo_free_dmat(&BAbtk);
 -    blasfeo_free_dmat(&Ggtk);
 -    blasfeo_free_dmat(&Ggt_ineqk);
-     blasfeo_free_dvec(&r);
+-    blasfeo_free_dvec(&r);
 -    if (!last_k)
 -      blasfeo_free_dvec(&lam_dyn);
 -    blasfeo_free_dvec(&lam_g);
 -    blasfeo_free_dvec(&lam_g_ineq);
-     blasfeo_free_dvec(&v);
- 
+-    blasfeo_free_dvec(&v);
+-
      return 0;
-@@ -870,7 +1143,7 @@ casadi_int i, column;
+   }
+ 
+@@ -870,7 +1146,7 @@ casadi_int i, column;
      FatropUserData* data = static_cast<FatropUserData*>(user_data);
      auto m = data->mem;
      *res = 0.0;
@@ -461,7 +568,7 @@ index 0b9d0eb83..0bcd9de73 100644
      auto d = &m->d;
      auto p = d->prob;
      casadi_qp_data<double>* d_qp = d->qp;
-@@ -903,6 +1176,10 @@ casadi_int i, column;
+@@ -903,6 +1179,10 @@ casadi_int i, column;
        1.0, &r, 0,
        &r, 0);
  
@@ -472,7 +579,7 @@ index 0b9d0eb83..0bcd9de73 100644
      blasfeo_unpack_dvec(n, &r, 0, res, 1);
  
      blasfeo_free_dmat(&RSQrqtk);
-@@ -923,7 +1200,7 @@ casadi_int i, column;
+@@ -923,7 +1203,7 @@ casadi_int i, column;
      FatropUserData* data = static_cast<FatropUserData*>(user_data);
      auto m = data->mem;
      *res = 0.0;
@@ -481,7 +588,7 @@ index 0b9d0eb83..0bcd9de73 100644
      auto d = &m->d;
      auto p = d->prob;
      casadi_qp_data<double>* d_qp = d->qp;
-@@ -965,7 +1242,9 @@ casadi_int i, column;
+@@ -965,7 +1245,9 @@ casadi_int i, column;
      blasfeo_free_dmat(&RSQrqtk);
      blasfeo_free_dvec(&v);
      blasfeo_free_dvec(&r);
@@ -492,7 +599,7 @@ index 0b9d0eb83..0bcd9de73 100644
  
      return 0;
  
-@@ -1059,9 +1338,14 @@ casadi_int i, column;
+@@ -1059,9 +1341,14 @@ casadi_int i, column;
    solve(const double** arg, double** res, casadi_int* iw, double* w, void* mem) const {
      auto m = static_cast<FatropConicMemory*>(mem);
  
@@ -508,7 +615,7 @@ index 0b9d0eb83..0bcd9de73 100644
      // Statistics
      m->fstats.at("solver").tic();
  
-@@ -1092,6 +1376,16 @@ casadi_int i, column;
+@@ -1092,6 +1379,16 @@ casadi_int i, column;
      ocp_interface.full_eval_contr_viol = full_eval_contr_viol;
      ocp_interface.full_eval_obj_grad = full_eval_obj_grad;
      ocp_interface.full_eval_obj = full_eval_obj;
@@ -525,11 +632,14 @@ index 0b9d0eb83..0bcd9de73 100644
  
      FatropUserData user_data;
      user_data.solver = this;
-@@ -1101,13 +1395,35 @@ casadi_int i, column;
+@@ -1099,15 +1396,37 @@ casadi_int i, column;
  
-     uout() << "ocp_interface" << ocp_interface.get_horizon_length << std::endl;
+     ocp_interface.user_data = &user_data;
  
+-    uout() << "ocp_interface" << ocp_interface.get_horizon_length << std::endl;
 -
++    // uout() << "ocp_interface" << ocp_interface.get_horizon_length << std::endl;
+ 
      FatropOcpCSolver* s = fatrop_ocp_c_create(&ocp_interface, 0, 0);
 -    fatrop_ocp_c_set_option_bool(s, "accept_every_trial_step", false);
 +    for (const auto& kv : opts_) {
@@ -564,7 +674,7 @@ index 0b9d0eb83..0bcd9de73 100644
  
      if (ret) {
        m->d_qp.success = false;
-@@ -1137,12 +1453,15 @@ casadi_int i, column;
+@@ -1137,12 +1456,15 @@ casadi_int i, column;
        offset_casadi += p->nx[k]+p->nu[k];
      }
  
@@ -582,10 +692,10 @@ index 0b9d0eb83..0bcd9de73 100644
      blasfeo_unpack_dvec(nx_+na_, const_cast<blasfeo_dvec*>(dual), 0, get_ptr(dualv), 1);
  
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.hpp b/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
-index b5a1776e4..02fe8780b 100644
+index b5a1776e4..d3d7596c0 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
 +++ b/casadi/interfaces/fatrop/fatrop_conic_interface.hpp
-@@ -78,6 +78,15 @@ namespace casadi {
+@@ -78,6 +78,30 @@ namespace casadi {
  
      // unused: lamg, xs, us, workspace, stats
  
@@ -598,10 +708,25 @@ index b5a1776e4..02fe8780b 100644
 +    std::vector<bool> rsqrqt_scratch_valid;
 +    bool rsqrqt_scratch_allocated = false;
 +
++    // Persistent per-stage scratch vectors for eval_BAbt(_rhs)/eval_Ggt(_rhs)/
++    // eval_Ggt_ineq(_rhs)/accumulate_RSQrqt_jac_rhs. These callbacks run every stage, every
++    // solver iteration (including the RHS-only fast path taken once the constant blocks above
++    // are packed), so their temporaries are pre-sized once per solve instead of allocated and
++    // freed on every call. v_scratch holds the shared [u;x;1] (or [u;x;0]) pack used by the
++    // *_rhs "block" gemv; r_*_scratch hold the corresponding gemv results; lam_*_scratch hold
++    // the packed multipliers consumed by accumulate_RSQrqt_jac_rhs. Allocated/sized alongside
++    // BAbtk_scratch et al. in ensure_rsqrqt_scratch; freed together in free_rsqrqt_scratch.
++    std::vector<blasfeo_dvec> v_scratch;
++    std::vector<blasfeo_dvec> r_BAbt_scratch, r_Ggt_scratch, r_Ggt_ineq_scratch;
++    std::vector<blasfeo_dvec> lam_dyn_scratch, lam_g_scratch, lam_g_ineq_scratch;
++    // Lagrangian-gradient row accumulator for eval_RSQrqt(_rhs), size nx[k]+nu[k]; passed to
++    // accumulate_RSQrqt_jac_rhs to receive the Jac^T * lam contributions.
++    std::vector<blasfeo_dvec> r_rsqrqt_scratch;
++
      /// Constructor
      FatropConicMemory();
  
-@@ -127,6 +136,9 @@ namespace casadi {
+@@ -127,6 +151,9 @@ namespace casadi {
      const Options& get_options() const override { return options_;}
      ///@}
  
