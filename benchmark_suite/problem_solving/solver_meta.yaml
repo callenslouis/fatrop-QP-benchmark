@@ -17,6 +17,7 @@ casadi_interface_type:
   hpipm-speed: 'qpsol'
   hpipm-robust: 'qpsol'
   hpipm-balance: 'qpsol'
+  piqp: 'qpsol'
 
 casadi_plugin_name:
   fatrop-opti: 'fatrop'
@@ -35,44 +36,47 @@ casadi_plugin_name:
   hpipm-robust: 'hpipm'
   hpipm-balance: 'hpipm'
 
+tol: &tol 1.0e-4
+tol_accurate: &tol_accurate 1.0e-9
+
 solver_opts:
-  fatrop: {'print_level':0, 'tol':1.0e-7}
-  fatrop-opti: {'print_level':0, 'tol':1.0e-7, 'qp':True, 'max_iter':500}
-  fatrop-qp: {'print_level':0, 'tol':1.0e-7, 'max_iter':500, 'qp':True}
-  hpipm-speed-none: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-speed-partial: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-speed-full: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-robust-none: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-robust-partial: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-robust-full: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-balance-none: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-balance-partial: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-balance-full: {'tolerance':1.0e-7, 'max_iter':500}
-  hpipm-speed: {'mode':'speed', 'tolerance':1.0e-7}
-  hpipm-robust: {'mode':'robust', 'tolerance':1.0e-7}
-  hpipm-balance: {'mode':'balance', 'tolerance':1.0e-7}
-  osqp: {'verbose':False, 'eps_rel':1.0e-7, 'max_iter':500}
-  clarabel: {'print_level':0, 'tolerance':1.0e-7}
+  fatrop: {'print_level':0, 'tol': *tol}
+  fatrop-opti: {'print_level':0, 'tol': *tol, 'qp':True, 'max_iter':500}
+  fatrop-qp: {'print_level':0, 'tol': *tol, 'max_iter':500, 'qp':True}
+  hpipm-speed-none: {'tolerance': *tol, 'max_iter':500}
+  hpipm-speed-partial: {'tolerance': *tol, 'max_iter':500}
+  hpipm-speed-full: {'tolerance': *tol, 'max_iter':500}
+  hpipm-robust-none: {'tolerance': *tol, 'max_iter':500}
+  hpipm-robust-partial: {'tolerance': *tol, 'max_iter':500}
+  hpipm-robust-full: {'tolerance': *tol, 'max_iter':500}
+  hpipm-balance-none: {'tolerance': *tol, 'max_iter':500}
+  hpipm-balance-partial: {'tolerance': *tol, 'max_iter':500}
+  hpipm-balance-full: {'tolerance': *tol, 'max_iter':500}
+  hpipm-speed: {'mode':'speed', 'tolerance': *tol}
+  hpipm-robust: {'mode':'robust', 'tolerance': *tol}
+  hpipm-balance: {'mode':'balance', 'tolerance': *tol}
+  osqp: {'verbose':False, 'eps_rel': *tol, 'max_iter':500}
+  clarabel: {'print_level':0, 'tolerance': *tol}
   ipopt: {
     'print_level':0,
-    'tol':1.0e-7,
+    'tol': *tol,
     'hessian_constant': 'yes',
     'jac_d_constant': 'yes',
     'jac_c_constant': 'yes'
   }
   ipopt-accurate: {
     'print_level':0,
-    'tol':1.0e-9,
+    'tol': *tol_accurate,
     'hessian_constant': 'yes',
     'jac_d_constant': 'yes',
     'jac_c_constant': 'yes'
   }
-  proxqp: {'eps_rel':1.0e-7}
-  piqp: {'eps_rel':1.0e-7}
+  proxqp: {'eps_rel': *tol}
+  piqp: {'eps_rel': *tol, 'verbose':False}
 
 extra_casadi_opts:
   # for qpoases, solver options do not need to be in a 'qpoases' dictionary
-  qpoases: {'printLevel':'none', 'terminationTolerance':1.0e-7} 
+  qpoases: {'printLevel':'none', 'terminationTolerance': *tol}
   fatrop-opti: {'structure_detection':'auto'}
   fatrop: {'structure_detection':'auto'}
   fatrop-qp: {'structure_detection':'auto'}

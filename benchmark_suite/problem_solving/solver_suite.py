@@ -75,6 +75,7 @@ class SolverSuite:
                     solver_obj.solve(opti_generator)
         else:
             for solver_name, solver_obj in self.solvers.items():
+                print(f"Solving with {solver_name}")
                 solver_obj.solve(opti_generator)
                 
             # for solver_name, solver_obj in self.solvers.items():

@@ -99,10 +99,10 @@ class OptiGenerator():
         obj += 0.5 * transpose(ww[N]) @ self.sampler.quadratic_cost[N] @ ww[N] + self.sampler.linear_cost[N] @ ww[N]
         
         # initial guess
-        for k in range(N):
-            self.opti.set_initial(xx[k], self.sampler.x[k])
-            self.opti.set_initial(uu[k], self.sampler.u[k])
-        self.opti.set_initial(xx[N], self.sampler.x[N])
+        # for k in range(N):
+        #     self.opti.set_initial(xx[k], self.sampler.x[k])
+        #     self.opti.set_initial(uu[k], self.sampler.u[k])
+        # self.opti.set_initial(xx[N], self.sampler.x[N])
         
         self.opti.minimize(obj)
         self.lbg = lbg

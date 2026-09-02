@@ -4,6 +4,14 @@ fixed_size: True
 
 hessian_regularization: 1e2
 
+# if True, dynamics matrices are rescaled so that the state-transition
+# block (A in x_{k+1} = A x_k + B u_k) has spectral radius <= stable_dynamics_max_eig.
+# Unstable open-loop dynamics make the "feasible" reference trajectory used
+# to build constraints/bounds grow geometrically over the horizon, which can
+# badly scale the resulting QP.
+enforce_stable_dynamics: True
+stable_dynamics_max_eig: 0.99
+
 lower_bounds:
   N: 5
   nx: 2

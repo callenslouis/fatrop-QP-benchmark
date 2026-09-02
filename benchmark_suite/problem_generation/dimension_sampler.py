@@ -20,6 +20,8 @@ class DimensionSampler():
 
         self.fixed_size = self.config['fixed_size']
         self.regularization = float(self.config.get('hessian_regularization', 0))
+        self.enforce_stable_dynamics = bool(self.config.get('enforce_stable_dynamics', False))
+        self.stable_dynamics_max_eig = float(self.config.get('stable_dynamics_max_eig', 0.99))
 
     def _load_seed(self):
         if not os.path.exists(SEED_FILE):
@@ -125,6 +127,28 @@ class DimensionSampler():
         
         return (total_nb_constraints < total_nb_vars)
     
+    def stabilize_dynamics_matrix(self, dynamics_matrix, nx):
+        """Rescale the state-transition block (first nx columns) of a
+        dynamics matrix [A | B] so that A's spectral radius does not
+        exceed self.stable_dynamics_max_eig. Leaves the matrix untouched
+        if it is already stable or has no state block (nx == 0)."""
+        A = dynamics_matrix[:, :nx]
+        if A.shape[0] != A.shape[1]:
+            # spectral radius is only well-defined for a square state-transition
+            # block; skip stabilization for stages where nx changes
+            return dynamics_matrix
+        spectral_radius = np.max(np.abs(np.linalg.eigvals(A)))
+        if spectral_radius > self.stable_dynamics_max_eig:
+            dynamics_matrix = dynamics_matrix.copy()
+            dynamics_matrix[:, :nx] *= self.stable_dynamics_max_eig / spectral_radius
+        return dynamics_matrix
+
+    def get_random_dynamics_matrix(self, nx_next, nx, nu):
+        dynamics_matrix = self.get_random_matrix(nx_next, nx + nu)
+        if self.enforce_stable_dynamics:
+            dynamics_matrix = self.stabilize_dynamics_matrix(dynamics_matrix, nx)
+        return dynamics_matrix
+
     def sample_matrices(self):
         for k in range(self.N+1 if not self.fixed_size else 1):
             # constraints
@@ -194,8 +218,8 @@ class DimensionSampler():
         shared_quadratic_cost = None
         shared_linear_cost = None
         if self.fixed_size and self.N > 1:
-            shared_dynamics_matrix = self.get_random_matrix(
-                self.nx[2], self.nx[1]+self.nu[1])
+            shared_dynamics_matrix = self.get_random_dynamics_matrix(
+                self.nx[2], self.nx[1], self.nu[1])
             shared_eq_constr_matrix = self.get_random_matrix(
                 self.ng_eq[1], self.nx[1]+self.nu[1])
             shared_ineq_constr_matrix = self.get_random_matrix(
@@ -215,8 +239,7 @@ class DimensionSampler():
             if k < self.N:
                 self.dynamics_matrix.append(
                     shared_dynamics_matrix if is_shared_stage else
-                    self.get_random_matrix(self.nx[k+1],
-                                           self.nx[k]+self.nu[k]))
+                    self.get_random_dynamics_matrix(self.nx[k+1], self.nx[k], self.nu[k]))
                 self.x.append(self.dynamics_matrix[k] @ xu)
 
             # equality constraints

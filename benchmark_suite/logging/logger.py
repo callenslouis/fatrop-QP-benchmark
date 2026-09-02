@@ -24,7 +24,7 @@ class Logger():
             rel_obj_diff = None
             if solver.obj_val is not None and obj_ref is not None and obj_ref:
                 rel_obj_diff = abs(solver.obj_val - obj_ref) / abs(obj_ref)
-            self.records.append({
+            record = {
                 'problem': self.problem_idx,
                 'solver': name,
                 'return_status': solver.return_status,
@@ -38,7 +38,14 @@ class Logger():
                 'rel_err_norm': rel_err_norm,
                 'rel_obj_diff': rel_obj_diff,
                 'err_msg': solver.err_msg
-            })
+            }
+            solver_stats = getattr(solver, 'solver_stats', None)
+            if solver_stats is not None:
+                for k, v in solver_stats.items():
+                    if k == 'return_flag':
+                        continue
+                    record[f'{solver.name}_{k}'] = v
+            self.records.append(record)
 
     def to_dataframe(self):
         return pd.DataFrame(self.records)

@@ -23,6 +23,7 @@ class SolverBase:
         self.t_solver_func_call = None
         self.obj_val = None
         self.err_msg = None
+        self.solver_stats = None
     
     def solve(self, opti_generator):
         raise NotImplementedError("This function must be implemented by a specific solver class")
@@ -58,9 +59,13 @@ class OptiSolver(SolverBase):
         self.t_total = stats['t_wall_total']
         self.t_func_eval = np.sum([stats[k] for k in stats.keys() if 't_wall_' in k and 'total' not in k])
         self.return_status = stats['unified_return_status']
+        # some plugins (e.g. fatrop) nest their own sub-timings/counters
+        # under a dict keyed by the plugin name
+        if self.name in stats and isinstance(stats[self.name], dict):
+            self.solver_stats = stats[self.name]
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
-            if self.name == 'fatrop': 
-                self.err_msg = stats['fatrop']['return_flag']
+            if self.solver_stats is not None and 'return_flag' in self.solver_stats:
+                self.err_msg = self.solver_stats['return_flag']
             else:
                 self.err_msg = self.return_status
         # self.x_sol = sol.value(opti_generator.opti.x)
