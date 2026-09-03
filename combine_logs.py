@@ -6,6 +6,7 @@ Usage:
     python combine_logs.py worker_w01_1234 worker_w02_1234 ...
     python combine_logs.py --latest 6      # combine the 6 most-recently modified worker_*.csv logs
 """
+import os
 import sys
 import glob
 import pandas as pd
@@ -17,12 +18,22 @@ log_dir = DEFAULT_LOG_DIR
 
 if len(sys.argv) >= 3 and sys.argv[1] == '--latest':
     n = int(sys.argv[2])
-    csv_paths = sorted(glob.glob(str(log_dir / "worker_*.csv")), key=lambda p: __import__('os').path.getmtime(p))[-n:]
+    csv_paths = sorted(glob.glob(str(log_dir / "worker_*.csv")), key=os.path.getmtime)[-n:]
 else:
     tags = sys.argv[1:]
     if not tags:
         raise SystemExit(__doc__)
     csv_paths = [log_dir / f"worker_{tag}.csv" for tag in tags]
+
+# a worker that hit --timeout or crashed never called logger.save(), so it
+# has no CSV; skip it rather than failing the whole combine.
+missing = [p for p in csv_paths if not os.path.exists(p)]
+for p in missing:
+    print(f"  (skipping missing {p}, worker likely timed out or failed)")
+csv_paths = [p for p in csv_paths if os.path.exists(p)]
+
+if not csv_paths:
+    raise SystemExit("No worker CSVs found to combine.")
 
 print("Combining:")
 for p in csv_paths:

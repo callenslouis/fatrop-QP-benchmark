@@ -1,35 +1,64 @@
 #!/usr/bin/env bash
 # Build one large dataset by running several run_worker.py processes concurrently.
 #
-# Usage: ./run_parallel.sh <total_problems> <nb_workers>
-# Example: ./run_parallel.sh 2000 6
+# Usage: ./run_parallel.sh <total_problems> <nb_workers> [timeout]
+# Example: ./run_parallel.sh 2000 6         # no timeout
+#          ./run_parallel.sh 2000 6 30m     # kill any worker still running after 30 minutes
+#
+# [timeout] is passed straight to GNU `timeout` (e.g. 30m, 2h, 900 for seconds).
+# A timed-out worker is sent SIGTERM, then SIGKILL 10s later if still alive;
+# it saves no CSV, so it just contributes fewer problems to the combined set.
 #
 # Each worker gets an even (or near-even) share of total_problems and writes
 # its own CSV under benchmark_suite/logs/ (worker_<tag>.csv). Once all
 # workers finish, combine the logs with:
-#   python combine_logs.py worker_w0 worker_w1 ... (or just: python combine_logs.py --latest N)
+#   python3 combine_logs.py worker_w0 worker_w1 ... (or just: python3 combine_logs.py --latest N)
 
 set -euo pipefail
 
 TOTAL=${1:?total number of problems required}
 WORKERS=${2:?number of parallel workers required}
+TIMEOUT=${3:-}
 
 PER_WORKER=$(( (TOTAL + WORKERS - 1) / WORKERS ))
 
 echo "Running $WORKERS workers, ~$PER_WORKER problems each (total ~$((PER_WORKER * WORKERS)))"
+if [ -n "$TIMEOUT" ]; then
+    echo "Per-worker timeout: $TIMEOUT"
+fi
 
 pids=()
 tags=()
+
+cleanup() {
+    echo "Interrupted — killing worker processes..."
+    for pid in "${pids[@]}"; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+}
+trap cleanup INT TERM
+
 for i in $(seq 1 "$WORKERS"); do
     tag="w$(printf '%02d' "$i")_$$"
     tags+=("$tag")
-    python3 run_worker.py "$PER_WORKER" "$tag" &
+    if [ -n "$TIMEOUT" ]; then
+        timeout --kill-after=10s "$TIMEOUT" python3 run_worker.py "$PER_WORKER" "$tag" &
+    else
+        python3 run_worker.py "$PER_WORKER" "$tag" &
+    fi
     pids+=($!)
 done
 
 fail=0
 for pid in "${pids[@]}"; do
-    wait "$pid" || fail=1
+    if ! wait "$pid"; then
+        code=$?
+        if [ "$code" -eq 124 ]; then
+            echo "Worker (pid $pid) timed out"
+        else
+            fail=1
+        fi
+    fi
 done
 
 if [ "$fail" -ne 0 ]; then
