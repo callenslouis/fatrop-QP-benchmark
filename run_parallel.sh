@@ -17,7 +17,11 @@
 # combined.csv / combined_summary.txt and the individual worker_*.csv/.txt
 # files are deleted, so only the merged dataset remains.
 
-set -euo pipefail
+# Ctrl+C (or `kill`/`kill -TERM $(pgrep -f run_parallel.sh)`) manually triggers
+# the same "stop now, combine what's there" path as an automatic --timeout:
+# it kills every worker, then still combines and cleans up.
+
+set -uo pipefail
 
 TOTAL=${1:?total number of problems required}
 WORKERS=${2:?number of parallel workers required}
@@ -32,12 +36,29 @@ fi
 
 pids=()
 tags=()
+interrupted=0
+
+finish() {
+    echo "Combining logs..."
+    python3 combine_logs.py "${tags[@]}"
+
+    echo "Cleaning up per-worker logs..."
+    for tag in "${tags[@]}"; do
+        rm -f "benchmark_suite/logs/worker_${tag}.csv" "benchmark_suite/logs/worker_${tag}_summary.txt"
+    done
+}
 
 cleanup() {
+    interrupted=1
     echo "Interrupted — killing worker processes..."
     for pid in "${pids[@]}"; do
         kill -TERM "$pid" 2>/dev/null || true
     done
+    for pid in "${pids[@]}"; do
+        wait "$pid" 2>/dev/null
+    done
+    finish
+    exit 130
 }
 trap cleanup INT TERM
 
@@ -65,15 +86,14 @@ for pid in "${pids[@]}"; do
     fi
 done
 
+if [ "$interrupted" -ne 0 ]; then
+    # cleanup's trap already handled combining and exits the shell itself
+    exit 130
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo "One or more workers failed (not just timed out). Check output above."
     exit 1
 fi
 
-echo "Combining logs..."
-python3 combine_logs.py "${tags[@]}"
-
-echo "Cleaning up per-worker logs..."
-for tag in "${tags[@]}"; do
-    rm -f "benchmark_suite/logs/worker_${tag}.csv" "benchmark_suite/logs/worker_${tag}_summary.txt"
-done
+finish
