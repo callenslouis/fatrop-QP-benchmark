@@ -22,7 +22,7 @@ lower_bounds:
   ub: 1
 
 upper_bounds:
-  N: 10
+  N: 50
   nx: 20
   nu: 20
   ng_eq: 20

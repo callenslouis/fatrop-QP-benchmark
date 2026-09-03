@@ -7,10 +7,10 @@ og = OptiGenerator(USE_LAST_SEED, SAVE_SEED)
 og.generate()
 og.generate_acados()
 
-nb_problems = 100
+nb_problems = 1000
 SILENT = True if nb_problems > 10 else 0
 
-# suite = SolverSuite(['piqp', 'fatrop-opti'])
+# suite = SolverSuite(['piqp', 'fatrop-opti', 'fatrop-qp'])
 # suite = SolverSuite(['fatrop', 'fatrop-qp', 'piqp', 'ipopt', 'ipopt-accurate', 'qpoases', 'proxqp', 'osqp'])
 # suite = SolverSuite(['fatrop-opti'])
 # suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp', 'piqp'])
@@ -24,7 +24,7 @@ def loop_body(og, suite, logger):
     og.generate()
     og.generate_acados()
     suite.solve(og)
-    logger.log(suite)
+    logger.log(suite, problem=og)
 
 if SILENT:
     for _ in tqdm(range(nb_problems)):
@@ -38,7 +38,12 @@ else:
 logger.print_summary()
 logger.print_all_error_messages()
 
+
 if nb_problems > 1:
+    csv_path, summary_path = logger.save()
+    print(f"\nLogged results to {csv_path}")
+    print(f"Logged summary to {summary_path}")
+    
     plot_time_profile(logger, time_field='t_solver_func_call', show=True)
     # plot_time_profile(logger, time_field='t_solver_func_call')
     plot_iter_profile(logger, show=True)

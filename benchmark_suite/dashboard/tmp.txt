@@ -1,0 +1,1 @@
+streamlit run benchmark_suite/dashboard/app.py

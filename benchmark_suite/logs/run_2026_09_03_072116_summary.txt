@@ -1,0 +1,71 @@
+Run timestamp: 2026_09_03_072116
+Reference solver: ipopt-accurate
+Number of problems logged: 100
+
+
+                       nb_problems  nb_success  mean_nb_iter  mean_t_total  mean_t_solver_func_call  mean_rel_err_norm  mean_rel_obj_diff
+solver                                                                                                                                   
+fatrop                         100          98      7.275510      0.001001                 0.001913       6.714803e-07       6.744169e-08
+fatrop-opti                    100          82      5.914634      0.001745                 0.002000       4.919282e-07       1.000959e-09
+fatrop-qp                      100          82      5.914634      0.000693                 0.001497       4.919282e-07       1.000959e-09
+hpipm-balance-full             100         100     12.420000      0.000779                 0.000783       6.177345e-09       3.735174e-09
+hpipm-balance-none             100         100     12.420000      0.000404                 0.000407       6.128435e-09       3.735175e-09
+hpipm-balance-partial          100         100     12.420000      0.000402                 0.000405       6.128435e-09       3.735175e-09
+hpipm-robust-full              100         100     12.420000      0.002341                 0.002346       6.129217e-09       3.735175e-09
+hpipm-robust-none              100         100     12.420000      0.000854                 0.000858       6.129205e-09       3.735175e-09
+hpipm-robust-partial           100         100     12.420000      0.000854                 0.000858       6.129205e-09       3.735175e-09
+hpipm-speed-full               100         100     10.640000      0.000650                 0.000654       9.193704e-09       5.507020e-09
+hpipm-speed-none               100         100     10.640000      0.000338                 0.000343       8.717411e-09       5.507020e-09
+hpipm-speed-partial            100         100     10.640000      0.000305                 0.000309       8.717411e-09       5.507020e-09
+ipopt                          100         100      7.350000      0.008081                 0.008671       6.583195e-07       6.609682e-08
+ipopt-accurate                 100         100      8.910000      0.008935                 0.009522       0.000000e+00       0.000000e+00
+osqp                           100         100     -1.000000      0.000000                 0.002631       1.231870e-05       4.736328e-06
+piqp                           100         100      6.490000      0.001589                 0.002407       6.593238e-08       3.474441e-09
+proxqp                         100         100     -1.000000      0.001274                 0.002090       4.284966e-04       1.678216e-04
+
+Error messages for solver: fatrop
+ problem            err_msg
+      40 SOLVER_RET_UNKNOWN
+      68 SOLVER_RET_UNKNOWN
+
+Error messages for solver: fatrop-opti
+ problem err_msg
+       0       5
+       3       5
+       5       5
+      10       5
+      16       5
+      20       5
+      27       5
+      28       5
+      31       5
+      40       5
+      42       5
+      47       5
+      56       5
+      62       5
+      66       5
+      68       5
+      69       5
+      94       5
+
+Error messages for solver: fatrop-qp
+ problem            err_msg
+       0 SOLVER_RET_UNKNOWN
+       3 SOLVER_RET_UNKNOWN
+       5 SOLVER_RET_UNKNOWN
+      10 SOLVER_RET_UNKNOWN
+      16 SOLVER_RET_UNKNOWN
+      20 SOLVER_RET_UNKNOWN
+      27 SOLVER_RET_UNKNOWN
+      28 SOLVER_RET_UNKNOWN
+      31 SOLVER_RET_UNKNOWN
+      40 SOLVER_RET_UNKNOWN
+      42 SOLVER_RET_UNKNOWN
+      47 SOLVER_RET_UNKNOWN
+      56 SOLVER_RET_UNKNOWN
+      62 SOLVER_RET_UNKNOWN
+      66 SOLVER_RET_UNKNOWN
+      68 SOLVER_RET_UNKNOWN
+      69 SOLVER_RET_UNKNOWN
+      94 SOLVER_RET_UNKNOWN

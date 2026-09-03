@@ -40,7 +40,7 @@ def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, s
         og.generate()
         og.generate_acados()
         suite.solve(og)
-        logger.log(suite)
+        logger.log(suite, problem=og)
         progress_queue.put((worker_id, 1))
 
     return worker_id, logger
