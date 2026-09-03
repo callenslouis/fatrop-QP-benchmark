@@ -7,12 +7,15 @@
 #
 # [timeout] is passed straight to GNU `timeout` (e.g. 30m, 2h, 900 for seconds).
 # A timed-out worker is sent SIGTERM, then SIGKILL 10s later if still alive;
-# it saves no CSV, so it just contributes fewer problems to the combined set.
+# it saves no CSV of its own, so it's simply excluded from the combined set
+# (the problems it already finished are lost, but every other worker's
+# results are kept).
 #
 # Each worker gets an even (or near-even) share of total_problems and writes
 # its own CSV under benchmark_suite/logs/ (worker_<tag>.csv). Once all
-# workers finish, combine the logs with:
-#   python3 combine_logs.py worker_w0 worker_w1 ... (or just: python3 combine_logs.py --latest N)
+# workers finish (or time out), the per-worker CSVs are combined into
+# combined.csv / combined_summary.txt and the individual worker_*.csv/.txt
+# files are deleted, so only the merged dataset remains.
 
 set -euo pipefail
 
@@ -55,7 +58,7 @@ for pid in "${pids[@]}"; do
     if ! wait "$pid"; then
         code=$?
         if [ "$code" -eq 124 ]; then
-            echo "Worker (pid $pid) timed out"
+            echo "Worker (pid $pid) timed out — excluding it, keeping the rest"
         else
             fail=1
         fi
@@ -63,9 +66,14 @@ for pid in "${pids[@]}"; do
 done
 
 if [ "$fail" -ne 0 ]; then
-    echo "One or more workers failed. Check output above."
+    echo "One or more workers failed (not just timed out). Check output above."
     exit 1
 fi
 
-echo "All workers done. Combining logs..."
+echo "Combining logs..."
 python3 combine_logs.py "${tags[@]}"
+
+echo "Cleaning up per-worker logs..."
+for tag in "${tags[@]}"; do
+    rm -f "benchmark_suite/logs/worker_${tag}.csv" "benchmark_suite/logs/worker_${tag}_summary.txt"
+done
