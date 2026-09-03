@@ -41,10 +41,11 @@ trap cleanup INT TERM
 for i in $(seq 1 "$WORKERS"); do
     tag="w$(printf '%02d' "$i")_$$"
     tags+=("$tag")
+    position=$((i - 1))
     if [ -n "$TIMEOUT" ]; then
-        timeout --kill-after=10s "$TIMEOUT" python3 run_worker.py "$PER_WORKER" "$tag" &
+        timeout --kill-after=10s "$TIMEOUT" python3 run_worker.py "$PER_WORKER" "$tag" "$position" &
     else
-        python3 run_worker.py "$PER_WORKER" "$tag" &
+        python3 run_worker.py "$PER_WORKER" "$tag" "$position" &
     fi
     pids+=($!)
 done
