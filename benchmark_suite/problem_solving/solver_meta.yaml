@@ -40,7 +40,7 @@ tol: &tol 1.0e-4
 tol_accurate: &tol_accurate 1.0e-9
 
 solver_opts:
-  fatrop: {'print_level':0, 'tol': *tol}
+  fatrop: {'print_level':5, 'tol': *tol}
   fatrop-opti: {'print_level':0, 'tol': *tol, 'qp':True, 'max_iter':500}
   fatrop-qp: {'print_level':0, 'tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
   hpipm-speed-none: {'tolerance': *tol, 'max_iter':500}

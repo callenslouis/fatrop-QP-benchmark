@@ -5,10 +5,10 @@ import multiprocessing
 import os
 
 nb_workers = 4
-nb_problems_per_worker = 10
+nb_problems_per_worker = 11
 SILENT = True if nb_problems_per_worker > 10 else 0
 
-solver_names = ['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp']
+solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp']
 add_hpipm_variants = True
 
 # Cap BLAS/OpenMP thread pools per worker process so nb_workers processes
@@ -27,7 +27,7 @@ def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, s
     after each problem so the main process can update a per-worker bar.
     """
     og = OptiGenerator(use_last_seed=False, save_seed=False)
-    og.sampler._seed = seed  # deterministic, distinct seed per worker
+    # og.sampler._seed = seed  # deterministic, distinct seed per worker
 
     suite = SolverSuite(solver_names)
     if add_hpipm_variants:
@@ -112,6 +112,10 @@ if __name__ == "__main__":
     print("\n=== Combined summary ===")
     combined_logger.print_summary()
     combined_logger.print_all_error_messages()
+    
+    # save combined results to CSV
+    csv_path, summary_path = combined_logger.save()
+    print(f"\nLogged combined results to {csv_path}")
 
     total_problems = nb_workers * nb_problems_per_worker
     if total_problems > 1:

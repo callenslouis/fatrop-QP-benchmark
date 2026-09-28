@@ -1,13 +1,13 @@
 from benchmark_suite import *
 from tqdm import tqdm
 
-USE_LAST_SEED = 0
+USE_LAST_SEED = 1
 SAVE_SEED = 0
 og = OptiGenerator(USE_LAST_SEED, SAVE_SEED)
 og.generate()
 og.generate_acados()
 
-nb_problems = 1000
+nb_problems = 1
 SILENT = True if nb_problems > 10 else 0
 
 # suite = SolverSuite(['piqp', 'fatrop-opti', 'fatrop-qp'])
