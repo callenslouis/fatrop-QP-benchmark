@@ -1,0 +1,36 @@
+# Compose equivalent of run_new_docker_updated_fatrop.sh
+#
+# X11 access still has to be granted on the host first (compose can't do this):
+#   xhost +local:docker
+#
+# Build locally (default) and open a shell:
+#   docker compose run --rm fatrop
+#
+# Pull a prebuilt image instead of building:
+#   IMAGE=<registry>/<repo>:<tag> PULL_POLICY=always docker compose run --rm fatrop
+#   IMAGE=callenslouis/fatrop_qp_image_new_fatrop:latest PULL_POLICY=always docker compose run
+#
+# PULL_POLICY options:
+#   build   - always build from ./Dockerfile (default)
+#   always  - always pull IMAGE from the registry
+#   missing - pull IMAGE only if not present locally, build if the pull fails
+#   never   - use the local IMAGE only
+
+services:
+  fatrop:
+    image: ${IMAGE:-fatrop_qp_image_new_fatrop}
+    pull_policy: ${PULL_POLICY:-build}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: new_fatrop_qp_container
+    volumes:
+      - .:/fatrop-QP-benchmark
+    environment:
+      DISPLAY: ${DISPLAY}
+      QT_X11_NO_MITSHM: "1"
+    network_mode: host
+    privileged: true
+    stdin_open: true
+    tty: true
+    command: bash
