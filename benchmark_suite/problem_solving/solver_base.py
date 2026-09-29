@@ -2,6 +2,7 @@ import numpy as np
 from casadi import *
 from acados_template import AcadosOcpQpOptions, AcadosOcpQpSolver
 import time
+from ctypes import c_void_p
 
 class SolverBase:
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -251,7 +252,29 @@ class AcadosSolver(SolverBase):
         except Exception as e:
             print(f"Acados Solver failed! (error: {e})")
             self.err_msg = str(e)
-    
+        finally:
+            self.free_acados_solver(solver)
+
+    @staticmethod
+    def free_acados_solver(solver):
+        """AcadosOcpQpSolver has no destructor: without this, every instance
+        leaks its C config/dims/opts/solver memory/qp_in/qp_out (several
+        hundred KB to MBs, i.e. GBs over a benchmark run). The solver object
+        must not be used afterwards."""
+        lib = solver._AcadosOcpQpSolver__acados_lib
+        for fn, ptr in [('ocp_qp_solver_destroy', solver.c_solver),
+                        ('ocp_qp_in_free', solver.c_in),
+                        ('ocp_qp_out_free', solver.c_out),
+                        ('ocp_qp_xcond_solver_opts_free', solver.c_opts),
+                        ('ocp_qp_xcond_solver_dims_free', solver.c_dims),
+                        ('ocp_qp_xcond_solver_config_free', solver.c_config)]:
+            f = getattr(lib, fn)
+            f.argtypes = [c_void_p]  # 64-bit pointers, not ctypes' default int
+            f.restype = None
+            f(ptr)
+        solver.c_solver = solver.c_in = solver.c_out = None
+        solver.c_opts = solver.c_dims = solver.c_config = None
+
     def assemble_solution_vector(self, x, u):
         result = np.array([])
         for i in range(len(x)):
