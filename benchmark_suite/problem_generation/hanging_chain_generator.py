@@ -35,7 +35,7 @@ from acados_template import AcadosOcpQp
 class ChainMassModel:
     def __init__(self, n_mass=5, m=0.033, D=1.0, L=0.033,
                  g=np.array([0.0, 0.0, -9.81]), Ts=0.2, n_rk4=5,
-                 wall_pos=np.array([0.0, 0.0, 0.0])):
+                 wall_norm_vector=np.array([0.0, 0.0, 0.0])):
         """
         n_mass: number of *free* masses (i.e. excluding the fixed wall).
                 The last of these masses is velocity controlled.
@@ -55,7 +55,7 @@ class ChainMassModel:
         self.g = g
         self.Ts = Ts
         self.n_rk4 = n_rk4
-        self.wall_pos = wall_pos
+        self.wall_norm_vector = wall_norm_vector
 
         self.nx = 6 * self.n_free + 3     # (p, v) for free masses + p for controlled mass
         self.nu = 3
@@ -85,7 +85,7 @@ class ChainMassModel:
         u = MX.sym('u', self.nu)
 
         p, v = self.unpack(x)
-        p_full = [self.wall_pos] + p  # p_full[0] = wall, p_full[i] = mass i
+        p_full = [self.wall_norm_vector] + p  # p_full[0] = wall, p_full[i] = mass i
 
         xdot = []
         for i in range(self.n_free):
@@ -136,7 +136,7 @@ class ChainMassModel:
             x_guess = np.zeros(n_free_states)
             for i in range(self.n_free):
                 alpha = (i + 1) / self.n_mass
-                x_guess[6 * i:6 * i + 3] = (1 - alpha) * self.wall_pos + alpha * np.asarray(p_last)
+                x_guess[6 * i:6 * i + 3] = (1 - alpha) * self.wall_norm_vector + alpha * np.asarray(p_last)
 
         sol = rf(x_guess)
         x_eq = np.concatenate([np.asarray(sol).flatten(), np.asarray(p_last).flatten()])
@@ -217,8 +217,12 @@ class HangingChainQPGenerator:
                 s.eq_constr_vec.append(np.zeros((0,1)))
                 
             if k < self.N:
-                C = np.zeros((nu, nx + nu))
-                C[:, nx:nx + nu] = np.eye(nu)
+                nb_wall_constraints = 3*self.model.n_free + 3
+                C = np.zeros((nu + nb_wall_constraints, nx + nu)) # box constraints on control + wall constraints
+                C[:nu, nx:nx + nu] = np.eye(nu)
+                C[nu:nu + 3*self.model.n_free, :3] = np.eye(3)  # wall constraints on first mass
+                for i in range(1, self.model.n_free):
+                    C[nu + 3*i:nu + 3*(i+1), 6*i:6*i + 3] = np.eye(3)  # wall constraints on free masses                
                 s.ineq_constr_matrix.append(C)                
                 s.lb.append(-self.u_max * np.ones((nu,1)))
                 s.ub.append(self.u_max * np.ones((nu,1)))

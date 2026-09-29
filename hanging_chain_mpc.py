@@ -37,8 +37,8 @@ N_SIM = 60           # number of closed-loop MPC steps
 
 model = ChainMassModel(n_mass=N_MASS, Ts=TS)
 
-wall_pos = model.wall_pos
-p_last_rest = wall_pos + np.array([1.0, 0.0, 0.0])
+wall_norm_vector = model.wall_norm_vector
+p_last_rest = wall_norm_vector + np.array([1.0, 0.0, 0.0])
 p_last_target = p_last_rest + np.array([1.0, 0.0, 0.0])
 
 x_rest = model.compute_equilibrium(p_last_rest)
@@ -68,7 +68,7 @@ def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin, override_control=Non
     qp_gen.generate(x_curr, x_ref, u_ref, x_lin, u_lin)
     qp_gen.generate_acados()
     suite.solve(qp_gen)
-    logger.log(suite)
+    logger.log(suite, problem=qp_gen)
 
     ref_solver = suite.solvers['ipopt-accurate']
     if ref_solver.x_sol is None:
