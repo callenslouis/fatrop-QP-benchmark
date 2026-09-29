@@ -5,13 +5,13 @@ import multiprocessing
 import os
 
 nb_workers = 1
-nb_problems_per_worker = 1000
-SILENT = False if nb_problems_per_worker > 10 else 0
+nb_problems_per_worker = 100
+SILENT = True if nb_problems_per_worker > 10 else 0
 
-# solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp']
-# add_hpipm_variants = True
-solver_names = ['fatrop']
-add_hpipm_variants = False
+solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp']
+add_hpipm_variants = True
+# solver_names = ['fatrop']
+# add_hpipm_variants = False
 
 # Cap BLAS/OpenMP thread pools per worker process so nb_workers processes
 # don't each spawn their own thread pool and oversubscribe the machine.
