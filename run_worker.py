@@ -41,4 +41,4 @@ for _ in tqdm(range(nb_problems), desc=f"worker {tag}", position=position, leave
     logger.log(suite, problem=og)
 
 csv_path, summary_path = logger.save(name=f"worker_{tag}")
-print(f"[{tag}] logged {nb_problems} problems to {csv_path}")
+# print(f"[{tag}] logged {nb_problems} problems to {csv_path}")

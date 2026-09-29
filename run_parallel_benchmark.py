@@ -4,12 +4,14 @@ from tqdm import tqdm
 import multiprocessing
 import os
 
-nb_workers = 4
-nb_problems_per_worker = 10
-SILENT = True if nb_problems_per_worker > 10 else 0
+nb_workers = 1
+nb_problems_per_worker = 1000
+SILENT = False if nb_problems_per_worker > 10 else 0
 
-solver_names = ['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp']
-add_hpipm_variants = True
+# solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp']
+# add_hpipm_variants = True
+solver_names = ['fatrop']
+add_hpipm_variants = False
 
 # Cap BLAS/OpenMP thread pools per worker process so nb_workers processes
 # don't each spawn their own thread pool and oversubscribe the machine.
@@ -27,7 +29,7 @@ def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, s
     after each problem so the main process can update a per-worker bar.
     """
     og = OptiGenerator(use_last_seed=False, save_seed=False)
-    og.sampler._seed = seed  # deterministic, distinct seed per worker
+    # og.sampler._seed = seed  # deterministic, distinct seed per worker
 
     suite = SolverSuite(solver_names)
     if add_hpipm_variants:
