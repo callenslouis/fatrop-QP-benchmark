@@ -36,6 +36,26 @@ casadi_plugin_name:
   hpipm-robust: 'hpipm'
   hpipm-balance: 'hpipm'
 
+# Solver-internal algorithm time, stored as Solver.t_algorithm: the sum of these
+# stats entries (dotted paths into Function.stats(), keyed by casadi plugin name).
+# Unlike t_solver_func_call, it excludes CasADi's data conversion and the
+# creation/allocation of the solver. The timers come from the solver libraries
+# (exposed through patches/casadi.patch), except for ipopt.
+algorithm_time_stats:
+  # Fatrop optimize() (IpTimingStatistics::full_algorithm), both qpsol and nlpsol;
+  # includes the callbacks that copy the QP data from CasADi
+  fatrop: ['fatrop.time_total']
+  # OSQP: data update incl. KKT refactorization + ADMM + polish. Not run_time:
+  # for the first solve after setup that is setup_time + solve_time, and the
+  # casadi interface runs osqp_setup on dummy data at construction
+  osqp: ['osqp.update_time', 'osqp.solve_time', 'osqp.polish_time']
+  # ProxQP/PIQP: solve phase only; setup_time (allocation, scaling, symbolic
+  # factorization) is also available in the stats
+  proxqp: ['proxqp.solve_time']
+  piqp: ['piqp.solve_time']
+  # no Ipopt-internal timer is exposed: CasADi's timer around the nlpsol call
+  ipopt: ['t_wall_total']
+
 tol: &tol 1.0e-4
 tol_accurate: &tol_accurate 1.0e-9
 

@@ -41,6 +41,7 @@ class Logger():
                 'nb_iter': solver.nb_iter,
                 't_total': solver.t_total,
                 't_solver_func_call': solver.t_solver_func_call,
+                't_algorithm': solver.t_algorithm,
                 't_func_eval': solver.t_func_eval,
                 'obj_val': solver.obj_val,
                 'rel_err_norm': rel_err_norm,
@@ -111,6 +112,7 @@ class Logger():
             mean_nb_iter=('nb_iter', 'mean'),
             mean_t_total=('t_total', 'mean'),
             mean_t_solver_func_call=('t_solver_func_call', 'mean'),
+            mean_t_algorithm=('t_algorithm', 'mean'),
             mean_rel_err_norm=('rel_err_norm', 'mean'),
             mean_rel_obj_diff=('rel_obj_diff', 'mean'),
         )

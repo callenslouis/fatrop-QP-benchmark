@@ -18,12 +18,12 @@
 
 services:
   fatrop:
-    image: ${IMAGE:-fatrop_qp_image_new_fatrop}
+    image: ${IMAGE:-qp_benchmark_image:latest}
     pull_policy: ${PULL_POLICY:-build}
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: new_fatrop_qp_container
+    container_name: qp_benchmark_container
     volumes:
       - .:/fatrop-QP-benchmark
     environment:

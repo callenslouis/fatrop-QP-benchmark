@@ -13,6 +13,9 @@ class SolverBase:
         for n, v in extra_casadi_opts.items():
             self.opts_casadi[n] = v
         self.solver_opts = solver_opts
+        # dotted paths into the solver stats whose sum is the solver's own
+        # algorithm time (see 'algorithm_time_stats' in solver_meta.yaml)
+        self.algorithm_time_stats = None
     
     def reset(self):    
         self.nb_iter = None
@@ -21,12 +24,30 @@ class SolverBase:
         self.return_status = None
         self.x_sol = None
         self.t_solver_func_call = None
+        self.t_algorithm = None
         self.obj_val = None
         self.err_msg = None
         self.solver_stats = None
     
     def solve(self, opti_generator):
         raise NotImplementedError("This function must be implemented by a specific solver class")
+    
+    def get_algorithm_time(self, stats):
+        """Sum the stats entries listed in self.algorithm_time_stats, e.g.
+        'fatrop.time_total' -> stats['fatrop']['time_total']. Returns None if
+        no entries are configured or one of them is missing."""
+        if not self.algorithm_time_stats:
+            return None
+        total = 0.0
+        for path in self.algorithm_time_stats:
+            value = stats
+            for key in path.split('.'):
+                if not isinstance(value, dict) or key not in value:
+                    print(f"WARNING: solver {self.name} has no stats entry '{path}'")
+                    return None
+                value = value[key]
+            total += value
+        return total
     
 class OptiSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -63,6 +84,7 @@ class OptiSolver(SolverBase):
         # under a dict keyed by the plugin name
         if self.name in stats and isinstance(stats[self.name], dict):
             self.solver_stats = stats[self.name]
+        self.t_algorithm = self.get_algorithm_time(stats)
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             if self.solver_stats is not None and 'return_flag' in self.solver_stats:
                 self.err_msg = self.solver_stats['return_flag']
@@ -109,6 +131,10 @@ class QpsolSolver(SolverBase):
             self.t_total = None
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
+        # plugin-specific stats (e.g. the solver's own timers), keyed by plugin name
+        if self.name in stats and isinstance(stats[self.name], dict):
+            self.solver_stats = stats[self.name]
+        self.t_algorithm = self.get_algorithm_time(stats)
         self.x_sol = x_sol
         self.obj_val = opti_generator.get_obj_val(self.x_sol)
         
@@ -150,6 +176,7 @@ class NlpsolSolver(SolverBase):
             self.t_total = None
         self.t_func_eval = None
         self.return_status = stats['unified_return_status']
+        self.t_algorithm = self.get_algorithm_time(stats)
         
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
@@ -213,6 +240,8 @@ class AcadosSolver(SolverBase):
             self.return_status = self.status_to_casadi_status(status)
             self.nb_iter = solver.get_stats("iter")
             self.t_total = solver.get_stats("time_tot")
+            # condensing + HPIPM + expansion, timed inside acados
+            self.t_algorithm = self.t_total
             self.x_sol = self.assemble_solution_vector(solver.get_iterate().x,
                                                        solver.get_iterate().u)
             self.obj_val = opti_generator.get_obj_val(self.x_sol)

@@ -59,6 +59,8 @@ class SolverSuite:
                 self.solvers[name] = AcadosSolver(plugin_name, name, solver_opts, extra_casadi_opts)
             else:
                 self.solvers[name] = OptiSolver(plugin_name, solver_opts, extra_casadi_opts)
+            self.solvers[name].algorithm_time_stats = \
+                self.solver_meta.get('algorithm_time_stats', {}).get(plugin_name)
                 
     def add_hpipm_variants(self, modes=['speed', 'robust', 'balance'], 
                            condensing=['none', 'full', 'partial']):
@@ -88,6 +90,7 @@ class SolverSuite:
             'number of iterations' : [self.solvers[n].nb_iter for n in self.solver_names],            
             'total solver time [us]' : [int(1e6*self.solvers[n].t_total) if self.solvers[n].t_total else None for n in self.solver_names],
             'total time' : [self.solvers[n].t_solver_func_call for n in self.solver_names],
+            'algorithm time' : [self.solvers[n].t_algorithm for n in self.solver_names],
             'func eval time' : [self.solvers[n].t_func_eval for n in self.solver_names],
             'objective value' : [self.solvers[n].obj_val for n in self.solver_names]
         }

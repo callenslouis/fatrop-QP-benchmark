@@ -140,7 +140,7 @@ def main():
 
     x_field = st.sidebar.selectbox(
         "X-axis field",
-        options=["t_total", "t_solver_func_call", "t_func_eval", "nb_iter"],
+        options=["t_total", "t_solver_func_call", "t_algorithm", "t_func_eval", "nb_iter"],
         index=1,
     )
     x_unit = "[-]" if x_field == "nb_iter" else "[s]"
