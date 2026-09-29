@@ -114,6 +114,10 @@ if __name__ == "__main__":
     print("\n=== Combined summary ===")
     combined_logger.print_summary()
     combined_logger.print_all_error_messages()
+    
+    # save combined results to CSV
+    csv_path, summary_path = combined_logger.save()
+    print(f"\nLogged combined results to {csv_path}")
 
     total_problems = nb_workers * nb_problems_per_worker
     if total_problems > 1:

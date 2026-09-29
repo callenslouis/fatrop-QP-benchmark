@@ -2,7 +2,7 @@ dummy_mode: False
 simple_problem: False
 fixed_size: True
 
-hessian_regularization: 0
+hessian_regularization: 0 #1e2
 
 # if True, dynamics matrices are rescaled so that the state-transition
 # block (A in x_{k+1} = A x_k + B u_k) has spectral radius <= stable_dynamics_max_eig.

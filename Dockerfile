@@ -12,7 +12,6 @@ RUN apt-get update && apt-get install -y \
     libblas-dev \
     liblapack-dev \
     pkg-config \
-    swig \
     libeigen3-dev \
     ffmpeg \
     python3-tk \
@@ -23,6 +22,8 @@ RUN apt-get update && apt-get install -y \
     curl \
     wget \
     && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install "swig>=4.3" && swig -version
 
 RUN curl https://sh.rustup.rs -sSf | sh -s -- -y
 ENV PATH="/root/.cargo/bin:${PATH}"
@@ -58,6 +59,8 @@ WORKDIR /
 RUN git clone https://github.com/casadi/casadi.git
 WORKDIR /casadi
 # RUN git checkout nightly-fatropv1 || true
+# pin casadi to the commit patches/casadi.patch was generated against
+RUN git checkout e1bac07bf
 
 # add casadi printing patch
 COPY patches/ /tmp/patches/
