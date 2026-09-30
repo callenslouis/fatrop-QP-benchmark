@@ -59,13 +59,15 @@ def add_derived_columns(df):
 st.set_page_config(page_title="Benchmark Profile", layout="wide")
 
 
-@st.cache_data
+# @st.cache_data
 def list_log_files(log_dir):
     files = sorted(Path(log_dir).glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+    # filter out worker logs (containing "worker")
+    files = [p for p in files if "worker" not in p.name]
     return files
 
 
-@st.cache_data
+# @st.cache_data
 def load_log(path_str, mtime):
     """mtime is included only to bust the cache if the file changes on disk."""
     return pd.read_csv(path_str)

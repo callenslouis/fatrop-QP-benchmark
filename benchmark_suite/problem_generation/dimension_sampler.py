@@ -92,7 +92,7 @@ class DimensionSampler():
                                 [self.config['upper_bounds']['nu']])*np.ones(self.N+1, dtype=np.int64)
             self.nu[self.N] = 0
             
-            max_ng_eq = min(self.config['upper_bounds']['ng_eq'], self.nx[0]*0 + self.nu[0])
+            max_ng_eq = min(self.config['upper_bounds']['ng_eq'], self.nx[0] + self.nu[0])
             self.ng_eq = self._randint_safe([self.config['lower_bounds']['ng_eq']],
                                            max_ng_eq)*np.ones(self.N+1, dtype=np.int64)
             self.ng_eq[self.N] = self._randint_safe([self.config['lower_bounds']['ng_eq']], 
