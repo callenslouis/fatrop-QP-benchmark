@@ -4,8 +4,9 @@ from tqdm import tqdm
 import multiprocessing
 import os
 
-nb_workers = 1
-nb_problems_per_worker = 100
+nb_problems = 5000
+nb_workers = 50
+nb_problems_per_worker = int(nb_problems / nb_workers)
 SILENT = True if nb_problems_per_worker > 10 else 0
 
 solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp']
