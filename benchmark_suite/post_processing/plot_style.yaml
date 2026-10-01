@@ -5,6 +5,9 @@
 # several "modes" (e.g. hpipm's fast/robust/balance), each mode gets its own
 # shade of the family hue, computed automatically.
 #
+# `mode_order` optionally fixes the dark-to-light shade order of a family's
+# modes (unlisted modes follow alphabetically).
+#
 # `linestyle_map` maps a name token to a linestyle. Tokens listed here are
 # also excluded when grouping solvers into modes for shading purposes, since
 # they describe a variant (e.g. condensing strategy) rather than a distinct
@@ -20,16 +23,19 @@ families:
   clarabel: "#8c564b"
   qpoases: "#e377c2"
   daqp: "#7f7f7f"
-  proxqp: "darkred"
+  proxqp: "#17becf"
   ipopt: "#d62728"
   ipqp: "#9467bd"
 
 linestyle_map:
   qp: dashed
-  partial: dashed
-  full: solid
+  partial: solid
+  full: dashed
   none: dotted
   opti: dotted
+
+mode_order:
+  hpipm: [robust, balance, speed]
 
 default_color: "#333333"
 default_linestyle: solid

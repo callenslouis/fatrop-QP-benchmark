@@ -148,3 +148,6 @@ ENV LD_LIBRARY_PATH=/solvers/acados/lib:$LD_LIBRARY_PATH
 # Some useful python packages
 WORKDIR /
 RUN pip install matplotlib numpy scipy pyyaml pandas zstandard tqdm streamlit
+
+# latex - only for nice figures
+RUN apt-get update && apt-get install -y texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra dvipng cm-super

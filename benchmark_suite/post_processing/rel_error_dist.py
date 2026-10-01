@@ -7,7 +7,7 @@ from benchmark_suite.post_processing.plot_style import get_solver_styles, load_s
 
 _FIELD_LABELS = {
     'rel_err_norm': 'relative solution error  ||x - x_ref|| / ||x_ref||',
-    'rel_obj_diff': 'relative objective error  |f - f_ref| / |f_ref|',
+    'rel_obj_diff': 'relative objective error',#  |f - f_ref| / |f_ref|',
 }
 
 _FIELD_TITLES = {
@@ -15,8 +15,7 @@ _FIELD_TITLES = {
     'rel_obj_diff': 'Distribution of objective relative error',
 }
 
-
-def plot_rel_error_distribution(logger, solvers=None, **kwargs):
+def plot_rel_error_distribution_from_df(df, solvers=None, **kwargs):
     """Plot the distribution of a relative error metric across problems for each solver.
 
     Shows a boxplot with an overlaid jittered strip of individual problem points.
@@ -33,6 +32,7 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
         ax           – existing Axes to draw on (creates a new figure if None)
         show         – bool, default True
         save         – bool, default True
+        output_folder – folder the figure is saved in (default 'benchmark_suite/output')
         style_config – pre-loaded style config dict
         linthresh    – linear threshold for symlog y-axis (default 1e-6)
         box_width    – width of each box (default 0.5)
@@ -43,17 +43,21 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
     show = kwargs.get('show', True)
     save = kwargs.get('save', True)
     style_config = kwargs.get('style_config', None)
-    linthresh = kwargs.get('linthresh', 1e-9)
+    linthresh = kwargs.get('linthresh', 1e-10)
     box_width = kwargs.get('box_width', 0.5)
+    add_scatter = kwargs.get('add_scatter', True)
     jitter = kwargs.get('jitter', 0.08)
 
-    df = logger.to_dataframe()
     df_ok = df[df['success'] & df['ref_success'] & df[field].notna()]
 
     if solvers is not None:
         df_ok = df_ok[df_ok['solver'].isin(solvers)]
 
     solver_names = [s for s in df['solver'].unique() if s in df_ok['solver'].unique()]
+    solver_names = [s for s in solver_names if s != 'ipopt-accurate']
+    # sort solver names
+    solver_names.sort(key=lambda s: (s.split('-')[0], s))
+    
     if not solver_names:
         print(f"No data available for {field} distribution plot.")
         return
@@ -81,8 +85,9 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
 
         # jittered strip
         x_jitter = rng.uniform(-jitter, jitter, size=len(data)) + i
-        ax.scatter(x_jitter, data, color=color, alpha=0.6, s=18, zorder=3,
-                   edgecolors='none')
+        if add_scatter:
+            ax.scatter(x_jitter, data, color=color, alpha=0.6, s=18, zorder=0,
+                       edgecolors='none')
 
     # draw all boxplots in one call, then recolor per solver
     bp = ax.boxplot(all_data, positions=range(len(solver_names)),
@@ -101,19 +106,27 @@ def plot_rel_error_distribution(logger, solvers=None, **kwargs):
             bp[part][2 * i].set_color(color)
             bp[part][2 * i + 1].set_color(color)
 
-    ax.set_yscale('symlog', linthresh=linthresh)
+    # ax.set_yscale('symlog', linthresh=linthresh)
+    ax.set_yscale('log')
     ax.set_xticks(range(len(solver_names)))
     ax.set_xticklabels(solver_names, rotation=30, ha='right')
     ax.set_ylabel(_FIELD_LABELS.get(field, field))
-    ax.set_title(_FIELD_TITLES.get(field, f'Distribution of {field}'))
+    # ax.set_title(_FIELD_TITLES.get(field, f'Distribution of {field}'))
     ax.grid(True, axis='y', which='both', alpha=0.3)
+    plt.tight_layout()
 
     if save:
-        curr_time_string = datetime.now().strftime("%Y_%m_%d_%H:%M:%S")
-        img_name = f'benchmark_suite/output/{field}_dist_' + curr_time_string
+        file_name_appendix = kwargs.get('file_name_appendix', str(datetime.now().strftime("%Y_%m_%d_%H:%M:%S")))
+        output_folder = kwargs.get('output_folder', 'benchmark_suite/output')
+        img_name = f'{output_folder}/{field}_dist_' + file_name_appendix
         plt.savefig(f"{img_name}.png", dpi=300, bbox_inches='tight')
 
     if show:
         plt.show()
 
     return ax
+
+
+def plot_rel_error_distribution(logger, solvers=None, **kwargs):
+    df = logger.to_dataframe()
+    return plot_rel_error_distribution_from_df(df, solvers=solvers, **kwargs)

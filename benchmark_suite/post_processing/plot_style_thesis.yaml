@@ -1,0 +1,49 @@
+# Plotting style for the thesis figures (see generate_thesis_figures.py).
+#
+# Same format as plot_style.yaml. Only fatrop / fatrop-qp - the focus of the
+# thesis - are drawn in color, with thicker lines. All other solvers are gray
+# and told apart by markers; the gray level groups solver families.
+
+families:
+  fatrop: "#1f77b4"
+  hpipm: "#333333"
+  osqp: "#666666"
+  piqp: "#666666"
+  clarabel: "#666666"
+  ipopt: "#999999"
+  proxqp: "#999999"
+  qpoases: "#999999"
+  daqp: "#999999"
+  ipqp: "#999999"
+
+# all modes of a family share the family color; markers distinguish them
+shade_modes: false
+
+linestyle_map:
+  qp: dashed
+  partial: solid
+  full: dashed
+  none: dotted
+  opti: dotted
+
+markers:
+  hpipm-speed: {marker: "^"}
+  hpipm-balance: {marker: ">"}
+  hpipm-robust: {marker: "v"}
+  osqp: {marker: "s"}
+  piqp: {marker: "P"}
+  clarabel: {marker: "X"}
+  ipopt: {marker: "o"}
+  ipopt-accurate: {marker: "o", fillstyle: none}
+  proxqp: {marker: "D"}
+  qpoases: {marker: "*"}
+  daqp: {marker: "h"}
+  ipqp: {marker: "<"}
+
+default_color: "#666666"
+default_linestyle: solid
+default_linewidth: 1.0
+
+overrides:
+  fatrop: {linewidth: 2.0}
+  fatrop-qp: {color: "#0b3d91", linewidth: 2.0}
