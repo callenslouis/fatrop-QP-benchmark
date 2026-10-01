@@ -1,5 +1,5 @@
 diff --git a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
-index 3e55bfd4b..95e614698 100644
+index 3e55bfd4b..da11703f6 100644
 --- a/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 +++ b/casadi/interfaces/fatrop/fatrop_conic_interface.cpp
 @@ -98,6 +98,8 @@ namespace casadi {
@@ -20,7 +20,7 @@ index 3e55bfd4b..95e614698 100644
        nus_.push_back(0);
  
        if (N_>1) {
-@@ -373,13 +375,60 @@ namespace casadi {
+@@ -373,13 +375,62 @@ namespace casadi {
  
      stats["return_status"] = m->d.return_status;
      stats["iter_count"] = m->d.iter_count;
@@ -34,6 +34,8 @@ index 3e55bfd4b..95e614698 100644
 +    fatrop["eval_obj_time"] = m->stats.eval_obj_time;
 +    fatrop["initialization_time"] = m->stats.initialization_time;
 +    fatrop["time_total"] = m->stats.time_total;
++    // loading the constant QP data, before the algorithm starts (not part of time_total)
++    fatrop["load_data_time"] = m->stats.load_data_time;
 +    fatrop["iterations_count"] = m->stats.iterations_count;
 +    fatrop["return_flag"] = m->stats.return_flag;
 +    stats["fatrop"] = fatrop;
@@ -81,7 +83,7 @@ index 3e55bfd4b..95e614698 100644
    }
  
    Sparsity FatropConicInterface::blocksparsity(casadi_int rows, casadi_int cols,
-@@ -481,6 +530,52 @@ namespace casadi {
+@@ -481,6 +532,52 @@ namespace casadi {
      return data->solver->N_+1;
    }
  
@@ -134,7 +136,7 @@ index 3e55bfd4b..95e614698 100644
    fatrop_int eval_BAbt(const double *states_kp1, const double *inputs_k,
        const double *states_k, const double *stage_params_k,
        const double *global_params, MAT *res, const fatrop_int k, void* user_data) {
-@@ -489,6 +584,7 @@ namespace casadi {
+@@ -489,6 +586,7 @@ namespace casadi {
      double one = 1.0;
      auto d = &m->d;
      auto p = d->prob;
@@ -142,7 +144,7 @@ index 3e55bfd4b..95e614698 100644
      casadi_qp_data<double>* d_qp = d->qp;
      blasfeo_pack_tran_dmat(p->nx[k+1], p->nx[k],
        d->AB+p->AB_offsets[k], p->nx[k+1], res, p->nu[k], 0);
-@@ -497,9 +593,8 @@ namespace casadi {
+@@ -497,9 +595,8 @@ namespace casadi {
      blasfeo_pack_dmat(1, p->nx[k+1], const_cast<double*>(d_qp->lba+p->AB[k].offset_r),
        1, res, p->nx[k]+p->nu[k], 0);
  
@@ -154,7 +156,7 @@ index 3e55bfd4b..95e614698 100644
      // Fill v with [u;x;1]
      blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
      blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
-@@ -521,8 +616,45 @@ namespace casadi {
+@@ -521,8 +618,45 @@ namespace casadi {
  
      blasfeo_pack_dmat(1, p->nx[k+1], get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
  
@@ -202,7 +204,7 @@ index 3e55bfd4b..95e614698 100644
  
      return 0;
    }
-@@ -542,6 +674,7 @@ casadi_int i, column;
+@@ -542,6 +676,7 @@ casadi_int i, column;
      auto d = &m->d;
      auto p = d->prob;
      casadi_qp_data<double>* d_qp = d->qp;
@@ -210,7 +212,7 @@ index 3e55bfd4b..95e614698 100644
  
      int n_a_eq = d->a_eq_idx[k+1]-d->a_eq_idx[k];
      int n_x_eq = d->x_eq_idx[k+1]-d->x_eq_idx[k];
-@@ -575,9 +708,8 @@ casadi_int i, column;
+@@ -575,9 +710,8 @@ casadi_int i, column;
      }
  
      // Second part
@@ -222,7 +224,7 @@ index 3e55bfd4b..95e614698 100644
      // Fill v with [u;x;1]
      blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
      blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
-@@ -593,8 +725,48 @@ casadi_int i, column;
+@@ -593,8 +727,48 @@ casadi_int i, column;
  
      blasfeo_pack_dmat(1, ng_eq, get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
  
@@ -273,7 +275,7 @@ index 3e55bfd4b..95e614698 100644
  
      return 0;
    }
-@@ -614,6 +786,7 @@ casadi_int i, column;
+@@ -614,6 +788,7 @@ casadi_int i, column;
      auto d = &m->d;
      auto p = d->prob;
      //casadi_qp_data<double>* d_qp = d->qp;
@@ -281,7 +283,7 @@ index 3e55bfd4b..95e614698 100644
  
      int n_a_ineq = d->a_ineq_idx[k+1]-d->a_ineq_idx[k];
      int n_x_ineq = d->x_ineq_idx[k+1]-d->x_ineq_idx[k];
-@@ -645,9 +818,8 @@ casadi_int i, column;
+@@ -645,9 +820,8 @@ casadi_int i, column;
      }
  
      // Second part
@@ -293,7 +295,7 @@ index 3e55bfd4b..95e614698 100644
      // Fill v with [u;x;1]
      blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
      blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
-@@ -662,12 +834,124 @@ casadi_int i, column;
+@@ -662,12 +836,124 @@ casadi_int i, column;
  
      blasfeo_pack_dmat(1, ng_ineq, get_ptr(mem), 1, res, p->nx[k]+p->nu[k], 0);
  
@@ -420,7 +422,7 @@ index 3e55bfd4b..95e614698 100644
    fatrop_int eval_RSQrqt(
        const double *objective_scale,
        const double *inputs_k,
-@@ -681,12 +965,11 @@ casadi_int i, column;
+@@ -681,12 +967,11 @@ casadi_int i, column;
        const fatrop_int k, void* user_data) {
      FatropUserData* data = static_cast<FatropUserData*>(user_data);
      auto m = data->mem;
@@ -434,7 +436,7 @@ index 3e55bfd4b..95e614698 100644
      int n = p->nx[k]+p->nu[k];
      blasfeo_pack_dmat(p->nx[k], p->nx[k],
        d->RSQ+p->RSQ_offsets[k], n, res, p->nu[k], p->nu[k]);
-@@ -696,15 +979,17 @@ casadi_int i, column;
+@@ -696,15 +981,17 @@ casadi_int i, column;
        d->RSQ+p->RSQ_offsets[k]+p->nx[k], n, res, 0, p->nu[k]);
      blasfeo_pack_dmat(p->nx[k], p->nu[k],
        d->RSQ+p->RSQ_offsets[k]+p->nx[k]*n, n, res, p->nu[k], 0);
@@ -455,7 +457,7 @@ index 3e55bfd4b..95e614698 100644
      // Fill v with [u;x]
      blasfeo_pack_dvec(p->nu[k], const_cast<double*>(inputs_k), 1, &v, 0);
      blasfeo_pack_dvec(p->nx[k], const_cast<double*>(states_k), 1, &v, p->nu[k]);
-@@ -713,76 +998,80 @@ casadi_int i, column;
+@@ -713,76 +1000,80 @@ casadi_int i, column;
        1, &r, p->nu[k]);
      blasfeo_pack_dvec(p->nu[k], const_cast<double*>(d_qp->g+p->RSQ[k].offset_r+p->nx[k]),
        1, &r, 0);
@@ -584,7 +586,7 @@ index 3e55bfd4b..95e614698 100644
      return 0;
    }
  
-@@ -872,7 +1161,7 @@ casadi_int i, column;
+@@ -872,7 +1163,7 @@ casadi_int i, column;
      FatropUserData* data = static_cast<FatropUserData*>(user_data);
      auto m = data->mem;
      *res = 0.0;
@@ -593,7 +595,7 @@ index 3e55bfd4b..95e614698 100644
      auto d = &m->d;
      auto p = d->prob;
      casadi_qp_data<double>* d_qp = d->qp;
-@@ -905,6 +1194,10 @@ casadi_int i, column;
+@@ -905,6 +1196,10 @@ casadi_int i, column;
        1.0, &r, 0,
        &r, 0);
  
@@ -604,7 +606,7 @@ index 3e55bfd4b..95e614698 100644
      blasfeo_unpack_dvec(n, &r, 0, res, 1);
  
      blasfeo_free_dmat(&RSQrqtk);
-@@ -925,7 +1218,7 @@ casadi_int i, column;
+@@ -925,7 +1220,7 @@ casadi_int i, column;
      FatropUserData* data = static_cast<FatropUserData*>(user_data);
      auto m = data->mem;
      *res = 0.0;
@@ -613,7 +615,7 @@ index 3e55bfd4b..95e614698 100644
      auto d = &m->d;
      auto p = d->prob;
      casadi_qp_data<double>* d_qp = d->qp;
-@@ -967,7 +1260,9 @@ casadi_int i, column;
+@@ -967,7 +1262,9 @@ casadi_int i, column;
      blasfeo_free_dmat(&RSQrqtk);
      blasfeo_free_dvec(&v);
      blasfeo_free_dvec(&r);
@@ -624,7 +626,7 @@ index 3e55bfd4b..95e614698 100644
  
      return 0;
  
-@@ -1061,9 +1356,14 @@ casadi_int i, column;
+@@ -1061,9 +1358,14 @@ casadi_int i, column;
    solve(const double** arg, double** res, casadi_int* iw, double* w, void* mem) const {
      auto m = static_cast<FatropConicMemory*>(mem);
  
@@ -640,7 +642,7 @@ index 3e55bfd4b..95e614698 100644
      // Statistics
      m->fstats.at("solver").tic();
  
-@@ -1094,6 +1394,16 @@ casadi_int i, column;
+@@ -1094,6 +1396,16 @@ casadi_int i, column;
      ocp_interface.full_eval_contr_viol = full_eval_contr_viol;
      ocp_interface.full_eval_obj_grad = full_eval_obj_grad;
      ocp_interface.full_eval_obj = full_eval_obj;
@@ -657,7 +659,7 @@ index 3e55bfd4b..95e614698 100644
  
      FatropUserData user_data;
      user_data.solver = this;
-@@ -1101,18 +1411,46 @@ casadi_int i, column;
+@@ -1101,18 +1413,46 @@ casadi_int i, column;
  
      ocp_interface.user_data = &user_data;
  
@@ -707,7 +709,7 @@ index 3e55bfd4b..95e614698 100644
        return 0;
      }
  
-@@ -1138,7 +1476,7 @@ casadi_int i, column;
+@@ -1138,7 +1478,7 @@ casadi_int i, column;
        offset_casadi += p->nx[k]+p->nu[k];
      }
  

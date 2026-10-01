@@ -223,9 +223,13 @@ class AcadosSolver(SolverBase):
             case _:
                 print("Warning: condensing mode not properly set")
                 
-        # set tolerance
+        # set tolerance: all four HPIPM tolerances, otherwise eq/ineq/comp keep the
+        # acados default (1e-6) and HPIPM solves to a tighter tolerance than the other solvers
         if 'tolerance' in self.solver_opts:
             solver_opts.tol_stat = self.solver_opts['tolerance']
+            solver_opts.tol_eq = self.solver_opts['tolerance']
+            solver_opts.tol_ineq = self.solver_opts['tolerance']
+            solver_opts.tol_comp = self.solver_opts['tolerance']
             
         # set max iter
         if 'max_iter' in self.solver_opts:

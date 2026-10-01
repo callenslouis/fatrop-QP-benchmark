@@ -42,8 +42,10 @@ casadi_plugin_name:
 # creation/allocation of the solver. The timers come from the solver libraries
 # (exposed through patches/casadi.patch), except for ipopt.
 algorithm_time_stats:
-  # Fatrop optimize() (IpTimingStatistics::full_algorithm), both qpsol and nlpsol;
-  # includes the callbacks that copy the QP data from CasADi
+  # Fatrop optimize() (IpTimingStatistics::full_algorithm), both qpsol and nlpsol.
+  # For qpsol, the QP data is loaded from CasADi before optimize() starts and is
+  # reported separately as fatrop.load_data_time (like acados, whose QP data is set
+  # before the solver call); for nlpsol, the callbacks are included
   fatrop: ['fatrop.time_total']
   # OSQP: data update incl. KKT refactorization + ADMM + polish. Not run_time:
   # for the first solve after setup that is setup_time + solve_time, and the
@@ -61,8 +63,9 @@ tol_accurate: &tol_accurate 1.0e-9
 
 solver_opts:
   fatrop: {'print_level':5, 'tol': *tol}
-  fatrop-opti: {'print_level':0, 'tol': *tol, 'qp':True, 'max_iter':500}
-  fatrop-qp: {'print_level':0, 'tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
+  # constr_viol_tol: the QP algorithm's default primal-feasibility tolerance is 1e-8
+  fatrop-opti: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'qp':True, 'max_iter':500}
+  fatrop-qp: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
   hpipm-speed-none: {'tolerance': *tol, 'max_iter':500}
   hpipm-speed-partial: {'tolerance': *tol, 'max_iter':500}
   hpipm-speed-full: {'tolerance': *tol, 'max_iter':500}
