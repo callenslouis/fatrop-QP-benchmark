@@ -73,6 +73,13 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder):
         plt.savefig(f'{folder}/fatrop_vs_fatrop_qp_{field}.png', dpi=300, bbox_inches='tight')
         plt.close(fig)
 
+    # for the case where both solvers succeeded and have the same number of iterations, count how many iterations there were. For each number of iterations, print a count of how many times both solvers had that number of iterations at the same problem. This is useful to see if there are any patterns in the number of iterations where both solvers succeed. Also show percentage
+    df_same_iter = df_compare[df_compare['nb_iter_fatrop'] == df_compare['nb_iter_fatrop_qp']]
+    iter_counts = df_same_iter['nb_iter_fatrop'].value_counts().sort_index()
+    print("Number of problems where both solvers succeeded and had the same number of iterations:")
+    for nb_iter, count in iter_counts.items():
+        print(f"  {nb_iter} iterations: {count} problems ({count / len(df_same_iter) * 100:.1f} %)")
+
     return df_compare
 
 
