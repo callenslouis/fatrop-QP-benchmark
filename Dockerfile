@@ -54,6 +54,23 @@ RUN cmake ..
 RUN make -j$(nproc)
 RUN make install -j$(nproc)
 
+### Get DAOCP ###
+# Dual active-set solver for OCP-structured QPs (C, Makefile only). Build it as a shared
+# library against the BLASFEO installed above instead of its own blasfeo submodule, keeping
+# the statically linked BLASFEO symbols local. CasADi finds it via cmake/FindDAOCP.cmake
+WORKDIR /solvers
+RUN git clone https://github.com/AlbertoZaupa/daocp.git
+WORKDIR /solvers/daocp
+RUN git checkout c92d4c12af32ec3e11cf87131ecb6c5747e3c5f5
+RUN mkdir -p build && \
+    gcc -O3 -fPIC -shared -Iinclude -I/usr/local/include src/*.c \
+    -o build/libdaocp.so -Wl,-soname,libdaocp.so -Wl,--exclude-libs,ALL \
+    -L/usr/local/lib -l:libblasfeo.a -lm
+RUN install -m 755 build/libdaocp.so /usr/local/lib/ && \
+    mkdir -p /usr/local/include/daocp && \
+    install -m 644 include/daocp.h include/defs.h /usr/local/include/daocp/ && \
+    ldconfig
+
 ### Get CasADi ###
 WORKDIR /
 RUN git clone https://github.com/casadi/casadi.git
@@ -97,6 +114,7 @@ RUN cmake ..  \
     -DWITH_SLEQP=OFF \
     -DWITH_DAQP=ON \
     -DWITH_BUILD_DAQP=ON \
+    -DWITH_DAOCP=ON \
     -DWITH_IPOPT=ON \
     -DWITH_BUILD_IPOPT=ON \
     -DWITH_BUILD_MUMPS=ON \

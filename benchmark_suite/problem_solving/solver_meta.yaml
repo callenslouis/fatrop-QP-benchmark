@@ -18,6 +18,7 @@ casadi_interface_type:
   hpipm-robust: 'qpsol'
   hpipm-balance: 'qpsol'
   piqp: 'qpsol'
+  daocp: 'qpsol'
 
 casadi_plugin_name:
   fatrop-opti: 'fatrop'
@@ -55,6 +56,11 @@ algorithm_time_stats:
   # factorization) is also available in the stats
   proxqp: ['proxqp.solve_time']
   piqp: ['piqp.solve_time']
+  # DAOCP: Riccati factorization + unconstrained LQR solve (setup_time) and the
+  # dual active-set iterations (solve_time), timed by the casadi interface around
+  # the DAOCP calls. Packing the QP data into DAOCP's structures is reported
+  # separately as daocp.qp_setup_time
+  daocp: ['daocp.setup_time', 'daocp.solve_time']
   # no Ipopt-internal timer is exposed: CasADi's timer around the nlpsol call
   ipopt: ['t_wall_total']
 
@@ -96,6 +102,8 @@ solver_opts:
   }
   proxqp: {'eps_rel': *tol}
   piqp: {'eps_rel': *tol, 'verbose':False}
+  # primal_tol: absolute constraint violation, dual_tol: dual feasibility (sign) tolerance
+  daocp: {'primal_tol': *tol, 'dual_tol': *tol, 'max_iter': 5000}
 
 extra_casadi_opts:
   # for qpoases, solver options do not need to be in a 'qpoases' dictionary
@@ -103,6 +111,7 @@ extra_casadi_opts:
   fatrop-opti: {'structure_detection':'auto'}
   fatrop: {'structure_detection':'auto'}
   fatrop-qp: {'structure_detection':'auto'}
+  daocp: {'structure_detection':'auto'}
   hpipm-speed: {'verbose':False}
   hpipm-balance: {'verbose':False}
   hpipm-robust: {'verbose':False}
