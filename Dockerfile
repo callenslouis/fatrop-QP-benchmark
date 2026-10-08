@@ -25,8 +25,6 @@ RUN apt-get update && apt-get install -y \
 
 RUN pip3 install "swig>=4.3" && swig -version
 
-RUN curl https://sh.rustup.rs -sSf | sh -s -- -y
-ENV PATH="/root/.cargo/bin:${PATH}"
 
 # Build and install BLASFEO
 RUN git clone https://github.com/giaf/blasfeo.git
@@ -119,8 +117,7 @@ RUN cmake ..  \
     -DWITH_BUILD_BLASFEO=ON \
     -DWITH_OSQP=ON \
     -DWITH_BUILD_OSQP=ON \
-    -DWITH_CLARABEL=ON \
-    -DWITH_BUILD_CLARABEL=ON \
+    -DWITH_CLARABEL=OFF \
     -DWITH_PROXQP=ON \
     -DWITH_BUILD_PROXQP=ON \
     -DWITH_BUILD_EIGEN3=ON \
@@ -146,12 +143,6 @@ RUN make install -j$(nproc)
 # Set LD_LIBRARY_PATH so CasADi plugins can be found at runtime
 ENV LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
 
-# Install Clarabel C library that CasADi build created but didn't install
-RUN cp /casadi/build/external_projects/lib/libclarabel_c.so* /usr/local/lib/ 2>/dev/null || true
-
-# Fix NEEDED references in CasADi plugin using patchelf
-RUN apt-get update && apt-get install -y patchelf && rm -rf /var/lib/apt/lists/*
-RUN patchelf --replace-needed ../../../external_projects/lib/libclarabel_c.so libclarabel_c.so /usr/local/lib/libcasadi_conic_clarabel.so.3.7
 
 
 ### Get ACADOS ###

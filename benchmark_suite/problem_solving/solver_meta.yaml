@@ -158,7 +158,8 @@ warm_start_settings:
 # daocp (patched)  | passed (x0), ignored: the  | working set seeded with the   | warm_start, warm_start_active_tol| partial
 #                  | dual active-set method     | inequalities with |lam| > tol | (casadi top level)               | (dual: working
 #                  | starts from the LQR optimum| (daocp_set_working_set)       |                                  |  set only)
-# clarabel         | -                          | -                             | -                                | unsupported (CasADi plugin is a stub)
+# clarabel         | -                          | -                             | -                                | not built (WITH_CLARABEL=OFF;
+#                  |                            |                               |                                  |  the CasADi plugin is a stub)
 # hpipm-*-*        | ux written into qp_out     | pi, lam, t written into       | warm_start: 3, keep_primal_guess,| supported
 #  (acados,        | (ctypes); kept by the      | qp_out (ctypes); qp_out is    | lam0_min, t0_min                 | (primal+dual)
 #  patched)        | acados 'keep_primal_guess' | condensed by 'initialize_next_|                                  |
