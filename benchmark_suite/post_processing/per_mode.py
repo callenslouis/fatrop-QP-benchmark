@@ -47,6 +47,8 @@ def plot_per_mode(plot_fn, data, name, *args, show=True, save=True, title=True,
     for mode, df_mode in split_by_mode(data):
         ax = plot_fn(df_mode if use_df else _ModeLog(df_mode), *args,
                      show=False, save=False, **kwargs)
+        if kwargs.get('xlim') is not None:
+            ax.set_xlim(kwargs['xlim'])
         if ax is None:
             continue
         if title:
