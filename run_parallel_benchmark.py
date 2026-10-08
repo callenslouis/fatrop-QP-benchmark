@@ -11,6 +11,8 @@ SILENT = True if nb_problems_per_worker > 10 else 0
 
 solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp']
 add_hpipm_variants = True
+# 'zero' (cold, no initial guess) and/or 'warm' (perturbed reference solution)
+initial_guesses = ('zero', 'warm')
 # solver_names = ['fatrop']
 # add_hpipm_variants = False
 
@@ -21,7 +23,7 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('MKL_NUM_THREADS', '1')
 
 
-def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, silent, progress_queue):
+def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, initial_guesses, silent, progress_queue):
     """
     Runs entirely inside a worker process: builds its own OptiGenerator and
     SolverSuite (native solver state / RNG / stdout redirection must not be
@@ -32,7 +34,8 @@ def run_worker(worker_id, seed, nb_problems, solver_names, add_hpipm_variants, s
     og = OptiGenerator(use_last_seed=False, save_seed=False)
     # og.sampler._seed = seed  # deterministic, distinct seed per worker
 
-    suite = SolverSuite(solver_names)
+    # distinct warm-start perturbation seed per worker
+    suite = SolverSuite(solver_names, initial_guesses=initial_guesses, warm_start_seed=seed)
     if add_hpipm_variants:
         suite.add_hpipm_variants()
     suite.silent = silent
@@ -63,7 +66,7 @@ if __name__ == "__main__":
             seed = base_seed + worker_id
             fut = executor.submit(
                 run_worker, worker_id, seed, nb_problems_per_worker,
-                solver_names, add_hpipm_variants, SILENT, progress_queue,
+                solver_names, add_hpipm_variants, initial_guesses, SILENT, progress_queue,
             )
             futures[fut] = worker_id
 
@@ -95,8 +98,10 @@ if __name__ == "__main__":
     # merge per-worker loggers into one combined logger, remapping each
     # worker-local problem index to a unique contiguous index (Logger.log
     # assigns the same 'problem' value to all solver records of one problem,
-    # so remap per original problem group, not per record)
+    # in both initial-guess modes, so remap per original problem group, not
+    # per record: the zero and warm records of a problem keep sharing an index)
     for logger in worker_loggers:
+        combined_logger.nb_warm_skipped += logger.nb_warm_skipped
         local_to_combined = {}
         for record in logger.records:
             local_idx = record['problem']
@@ -122,6 +127,7 @@ if __name__ == "__main__":
 
     total_problems = nb_workers * nb_problems_per_worker
     if total_problems > 1:
-        plot_time_profile(combined_logger, time_field='t_total', show=True)
-        plot_rel_error_distribution(combined_logger, show=True)
-        plot_rel_error_distribution(combined_logger, field='rel_obj_diff', show=True)
+        # one figure per initial-guess mode
+        plot_per_mode(plot_time_profile, combined_logger, 'time_profile', time_field='t_total', show=True)
+        plot_per_mode(plot_rel_error_distribution, combined_logger, 'rel_err_norm_dist', show=True)
+        plot_per_mode(plot_rel_error_distribution, combined_logger, 'rel_obj_diff_dist', field='rel_obj_diff', show=True)

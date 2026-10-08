@@ -115,3 +115,177 @@ extra_casadi_opts:
   hpipm-speed: {'verbose':False}
   hpipm-balance: {'verbose':False}
   hpipm-robust: {'verbose':False}
+# ---------------------------------------------------------------------------
+# Warm start ('warm' initial-guess mode, see SolverSuite and warm_start.py)
+# ---------------------------------------------------------------------------
+# Every solver gets the same warm start: the solution of the reference solver's
+# cold solve (primal x in opti.x order x0,u0,...,xN; multipliers lam_g in opti.g
+# order, CasADi sign: lam > 0 upper bound active, < 0 lower bound active), with
+#   primal: x_i (1 + primal_perturbation e_i)
+#   duals:  lam_i exp(dual_perturbation e_i)   (keeps sign and zero pattern)
+# e_i ~ N(0,1), seeded with seed * 1e6 + problem counter of the SolverSuite
+# (logged as ws_seed).
+warm_start_settings:
+  primal_perturbation: 1.0e-2
+  dual_perturbation: 1.0e-2
+  seed: 0
+
+# Per-solver result of reading the solver/interface sources (CasADi e1bac07bf +
+# patches/casadi.patch + casadi_warm_start.patch + casadi_piqp_warm_start.patch,
+# Ipopt 3.14.19.mod (jgillis fork), Fatrop fatrop-qp-interfacing, acados a69b33e +
+# acados_warm_start.patch incl. HPIPM, DAOCP c92d4c1 + daocp_warm_start.patch,
+# PIQP 'warm_start' branch 991a025; nothing was run):
+#
+# solver           | primal                     | duals                         | warm-mode options                | support
+# -----------------+----------------------------+-------------------------------+----------------------------------+--------------
+# ipopt,           | opti.set_initial(opti.x)   | opti.set_initial(opti.lam_g)  | warm_start_init_point, warm-start| supported
+#  ipopt-accurate  | -> nlpsol x0               | -> nlpsol lam_g0 -> Ipopt     | bound/slack/mult pushes, mu_init | (primal+dual)
+#                  |                            | lambda (no sign change)       |                                  |
+# fatrop-opti      | opti.set_initial(opti.x)   | passed (lam_g0), ignored      | none                             | partial
+#                  | -> Fatrop get_initial_xk/uk|                               |                                  | (primal only)
+# fatrop, fatrop-qp| qpsol x0 -> conic x0 ->    | passed (lam_g0), ignored      | none                             | partial
+#                  | Fatrop get_initial_xk/uk   |                               |                                  | (primal only)
+# osqp             | qpsol x0 -> osqp_warm_start| qpsol lam_g0 -> OSQP y =      | warm_start_primal/_dual (casadi  | supported
+#                  | (x, and z = A x)           | [lam_x; lam_g], CasADi sign   | top level; already the default)  | (primal+dual)
+# qpoases          | qpsol x0 -> init(xOpt)     | yOpt = -[lam_x0; lam_a0], and | warm_start, warm_start_active_tol| supported
+#  (patched)       | (first call of a qpsol)    | guessed bounds/constraints    | (casadi top level)               | (primal+dual
+#                  |                            | from the sign of the multiplier|                                 |  +working set)
+# proxqp (patched) | qpsol x0 -> solve(x, y, z) | eq rows -> y, ineq rows and x | warm_start_primal/_dual (casadi  | supported
+#                  | (InitialGuess WARM_START)  | bounds -> z, CasADi sign      | top level; default now false)    | (primal+dual)
+# piqp (patched,   | qpsol x0 ->                | eq rows -> y, ineq rows ->    | warm_start (casadi top level)    | supported
+#  warm_start      | Solver::set_warm_start(x)  | z_u = max(lam,0), z_l =       |                                  | (primal+dual)
+#  branch)         |                            | max(-lam,0); x bounds likewise|                                  |
+# daocp (patched)  | passed (x0), ignored: the  | working set seeded with the   | warm_start, warm_start_active_tol| partial
+#                  | dual active-set method     | inequalities with |lam| > tol | (casadi top level)               | (dual: working
+#                  | starts from the LQR optimum| (daocp_set_working_set)       |                                  |  set only)
+# clarabel         | -                          | -                             | -                                | unsupported (CasADi plugin is a stub)
+# hpipm-*-*        | ux written into qp_out     | pi, lam, t written into       | warm_start: 3, keep_primal_guess,| supported
+#  (acados,        | (ctypes); kept by the      | qp_out (ctypes); qp_out is    | lam0_min, t0_min                 | (primal+dual)
+#  patched)        | acados 'keep_primal_guess' | condensed by 'initialize_next_|                                  |
+#                  | option                     | xcond_qp_from_qp_out'         |                                  |
+#
+# 'support' above is what reaches the solver in THIS setup (the CasADi interfaces /
+# acados as built by the Dockerfile, with the patches). Library-level notes:
+# - qpoases (3.2, bundled): QProblem::init(..., xOpt, yOpt, guessedBounds,
+#   guessedConstraints) is a full primal/dual/working-set warm start; the patch
+#   passes them on the first call of a qpsol (a new qpsol is built per solve
+#   here). Later calls on the same qpsol still hotstart from the previous
+#   working set, unchanged.
+# - proxqp (0.7.2): QP::solve(x, y, z) sets InitialGuess WARM_START. The patch
+#   wires up the (previously unused) warm_start_primal/_dual options with
+#   default false, so a cold call keeps EQUALITY_CONSTRAINED_INITIAL_GUESS. It
+#   also fixes the lam_g output for mixed eq/ineq rows (was indexed by row).
+# - piqp: no warm start in any release (0.6.4 is the latest). The Dockerfile
+#   builds the unreleased 'warm_start' branch (pinned, ARG PIQP_VERSION), whose
+#   set_warm_start(x, y, z_l, z_u, z_bl, z_bu) the patched plugin calls after
+#   setup. The branch also changes PIQP's cold start (ADMM-based initialization,
+#   delta_init 1e-4 -> 1e-6), so 'zero' piqp results differ from v0.6.3 logs, and
+#   iter_count does not include the initial ADMM iterations (info.init_admm_iter).
+#   Back to v0.6.3: --build-arg PIQP_VERSION=v0.6.3 --build-arg PIQP_WARM_START=0
+#   (QpsolSolver then drops the unknown 'warm_start' option and logs 'none').
+# - daocp (c92d4c1 + daocp_warm_start.patch): daocp_set_working_set() adds the
+#   guessed constraints to the (empty) working set with zero multipliers, which
+#   is dual feasible; linearly dependent ones are skipped. A wrong guess gets a
+#   wrong-sign multiplier and is removed by DAOCP's own iterations, a missing one
+#   is added as usual. Equalities are never in the working set (eliminated in
+#   the Riccati recursion). The seeding is timed in daocp.solve_time; the number
+#   of seeded constraints is the stat daocp.warm_start_n_active.
+# - hpipm: warm_start 1 keeps the primal, 2 also pi/lam/t (clipped at 0.1),
+#   3 keeps all (clipped at lam0_min/t0_min). acados zeroes the primal before
+#   every HPIPM call unless 'keep_primal_guess' (patches/acados_warm_start.patch)
+#   is set. CasADi's own 'hpipm' conic plugin (passes x0, no duals) is not built.
+# - fatrop: no dual initial guess in the library (fatrop-qp-interfacing).
+# - clarabel: no warm start in Clarabel.rs (0.11.1).
+#
+# Details and caveats:
+# - ipopt: without warm_start_init_point Ipopt ignores lam_g0 (least-squares
+#   multipliers, bound multipliers 1). With it, x, lambda are used as given and
+#   the slack multipliers v_L/v_U are derived from lambda (max(-+y_d, mult push)).
+#   warm_start_slack_bound_push/_frac must be set explicitly: when unset Ipopt
+#   falls back to bound_push/bound_frac (1e-2), pushing active inequalities far
+#   from their bound. mu_init only applies with mu_strategy 'monotone' (default).
+#   The values below are a source-based choice, not tuned.
+# - fatrop*: Fatrop has no dual initial guess in its C API and no warm-start
+#   option. Every solve resets z_L = z_U = 1 and takes least-squares equality
+#   multipliers; slacks are g(x0) pushed inside the bounds by bound_push/frac
+#   (1e-2, QP mode 1e-1). mu_init must not be set with qp: True (unknown
+#   option there: the solve fails), so no warm options are used.
+# - osqp: checks termination only every 25 iterations (check_termination), so
+#   25 is its lowest possible iteration count, warm or not. The CasADi interface
+#   always calls osqp_warm_start; in 'zero' mode with x0 = 0, lam = 0, which
+#   is a cold start.
+# - qpoases: Ipopt's inactive multipliers are small but not zero, hence the
+#   guessed working set uses warm_start_active_tol (relative to max |lam|);
+#   qpOASES skips linearly dependent guesses and always activates equalities.
+#   iter_count is the number of working-set changes (nWSR).
+# - hpipm (acados): sign conversion in WarmStart.hpipm_stages: pi_k = -lam_dyn_k
+#   (Opti's dynamics row is x_{k+1} - (A x + B u + b)), lam_ug = max(lam, 0),
+#   lam_lg = max(-lam, 0), t from the warm-start primal. Equalities (lg == ug)
+#   are two inequalities for HPIPM (t = 0, clipped). Condensing: 'none'
+#   (cond_N = N) keeps ux, pi, lam, t; 'partial' (cond_N < N) keeps the block
+#   primal, lam, t and the pi of each block's last stage; 'full' keeps the
+#   primal (controls, x0), lam, t (the dense QP has no pi). Warm-mode t_total
+#   includes condensing the iterate. Without the acados patch, AcadosSolver
+#   warns and uses the duals only (warm_start_used 'dual').
+#
+# What the solver consumes of the warm start, logged as 'warm_start_used'
+# ('primal+dual', 'primal', 'dual' or 'none'; solvers not listed: 'none')
+warm_start_used:
+  ipopt: 'primal+dual'
+  ipopt-accurate: 'primal+dual'
+  fatrop-opti: 'primal'
+  fatrop: 'primal'
+  fatrop-qp: 'primal'
+  osqp: 'primal+dual'
+  qpoases: 'primal+dual'
+  proxqp: 'primal+dual'
+  piqp: 'primal+dual'
+  daocp: 'dual'
+  hpipm-speed-none: 'primal+dual'
+  hpipm-speed-partial: 'primal+dual'
+  hpipm-speed-full: 'primal+dual'
+  hpipm-robust-none: 'primal+dual'
+  hpipm-robust-partial: 'primal+dual'
+  hpipm-robust-full: 'primal+dual'
+  hpipm-balance-none: 'primal+dual'
+  hpipm-balance-partial: 'primal+dual'
+  hpipm-balance-full: 'primal+dual'
+
+ipopt_warm_opts: &ipopt_warm_opts {
+  'warm_start_init_point': 'yes',
+  'warm_start_bound_push': 1.0e-6,
+  'warm_start_bound_frac': 1.0e-6,
+  'warm_start_slack_bound_push': 1.0e-6,
+  'warm_start_slack_bound_frac': 1.0e-6,
+  'warm_start_mult_bound_push': 1.0e-6,
+  'mu_init': 1.0e-6
+}
+# HPIPM warm_start 3: keep the whole iterate, lam and t clipped from below at
+# lam0_min / t0_min (the analogue of Ipopt's warm-start pushes above)
+hpipm_warm_opts: &hpipm_warm_opts {'warm_start': 3, 'keep_primal_guess': True, 'lam0_min': 1.0e-6, 't0_min': 1.0e-6}
+
+# added to solver_opts in 'warm' mode only ('zero' mode keeps solver_opts as is)
+warm_start_opts:
+  ipopt: *ipopt_warm_opts
+  ipopt-accurate: *ipopt_warm_opts
+  hpipm-speed-none: *hpipm_warm_opts
+  hpipm-speed-partial: *hpipm_warm_opts
+  hpipm-speed-full: *hpipm_warm_opts
+  hpipm-robust-none: *hpipm_warm_opts
+  hpipm-robust-partial: *hpipm_warm_opts
+  hpipm-robust-full: *hpipm_warm_opts
+  hpipm-balance-none: *hpipm_warm_opts
+  hpipm-balance-partial: *hpipm_warm_opts
+  hpipm-balance-full: *hpipm_warm_opts
+
+# added to extra_casadi_opts in 'warm' mode only
+warm_start_extra_casadi_opts:
+  # CasADi interface options (not in the 'osqp' dict), already true by default
+  osqp: {'warm_start_primal': True, 'warm_start_dual': True}
+  # options of patches/casadi_warm_start.patch, CasADi top level (QpsolSolver drops
+  # options the plugin does not have, e.g. in an image without the patches)
+  qpoases: {'warm_start': True, 'warm_start_active_tol': 1.0e-6}
+  proxqp: {'warm_start_primal': True, 'warm_start_dual': True}
+  daocp: {'warm_start': True, 'warm_start_active_tol': 1.0e-6}
+  # options of patches/casadi_piqp_warm_start.patch (PIQP 'warm_start' branch)
+  piqp: {'warm_start': True}

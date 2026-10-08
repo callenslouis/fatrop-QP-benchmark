@@ -28,7 +28,8 @@ og = OptiGenerator(USE_LAST_SEED, SAVE_SEED)
 og.generate()
 og.generate_acados()
 
-suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp'])
+suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp'],
+                    initial_guesses=('zero', 'warm'))
 suite.add_hpipm_variants()
 suite.silent = True
 

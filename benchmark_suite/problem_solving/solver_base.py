@@ -2,7 +2,12 @@ import numpy as np
 from casadi import *
 from acados_template import AcadosOcpQpOptions, AcadosOcpQpSolver
 import time
-from ctypes import c_void_p
+from ctypes import Structure, POINTER, byref, c_bool, c_double, c_int, c_size_t, c_void_p
+from types import SimpleNamespace
+
+# results of a solve, see SolverBase.reset() and SolverBase.result()
+RESULT_FIELDS = ['nb_iter', 't_total', 't_func_eval', 'return_status', 'x_sol', 'lam_g_sol', 'lam_x_sol',
+                 't_solver_func_call', 't_algorithm', 'obj_val', 'err_msg', 'solver_stats', 'warm_start_used']
 
 class SolverBase:
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
@@ -17,6 +22,13 @@ class SolverBase:
         # dotted paths into the solver stats whose sum is the solver's own
         # algorithm time (see 'algorithm_time_stats' in solver_meta.yaml)
         self.algorithm_time_stats = None
+        # added to solver_opts / opts_casadi in 'warm' mode only (see
+        # 'warm_start_opts' / 'warm_start_extra_casadi_opts' in solver_meta.yaml)
+        self.warm_solver_opts = {}
+        self.warm_extra_casadi_opts = {}
+        # what the solver uses of a warm start: 'none', 'primal', 'dual' or 'primal+dual'
+        # (see 'warm_start_used' in solver_meta.yaml)
+        self.warm_start_support = 'none'
     
     def reset(self):    
         self.nb_iter = None
@@ -24,13 +36,34 @@ class SolverBase:
         self.t_func_eval = None
         self.return_status = None
         self.x_sol = None
+        self.lam_g_sol = None  # CasADi sign convention, see WarmStart
+        self.lam_x_sol = None
         self.t_solver_func_call = None
         self.t_algorithm = None
         self.obj_val = None
         self.err_msg = None
         self.solver_stats = None
+        self.warm_start_used = 'none'
     
-    def solve(self, opti_generator):
+    def result(self):
+        """Snapshot of the results of the last solve (the solver object is
+        reused for the next solve / initial-guess mode)."""
+        return SimpleNamespace(name=self.name, **{f: getattr(self, f) for f in RESULT_FIELDS})
+    
+    def get_opts(self, warm_start):
+        """(solver_opts, casadi_opts) for a solve: the warm-start options are
+        only added in 'warm' mode, so 'zero' mode keeps the original options."""
+        solver_opts = dict(self.solver_opts)
+        casadi_opts = dict(self.opts_casadi)
+        if warm_start is not None:
+            solver_opts.update(self.warm_solver_opts)
+            casadi_opts.update(self.warm_extra_casadi_opts)
+            self.warm_start_used = self.warm_start_support
+        return solver_opts, casadi_opts
+    
+    def solve(self, opti_generator, warm_start=None):
+        """Solve the problem of opti_generator, from a zero initial guess if
+        warm_start is None, else warm-started from warm_start (a WarmStart)."""
         raise NotImplementedError("This function must be implemented by a specific solver class")
     
     def get_algorithm_time(self, stats):
@@ -54,14 +87,29 @@ class OptiSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
         super().__init__(name, solver_opts, extra_casadi_opts)
                 
-    def solve(self, opti_generator):
+    def solve(self, opti_generator, warm_start=None):
         assert opti_generator.generated
         self.reset()
-        opti_generator.opti.solver(self.name, self.opts_casadi, self.solver_opts)
-        opti_f = opti_generator.opti.to_function('opti_f', [], 
-                                                 [opti_generator.opti.x, 
-                                                  opti_generator.opti.f], [],
-                                                 ['x', 'obj'])
+        opti = opti_generator.opti
+        solver_opts, opts_casadi = self.get_opts(warm_start)
+        opti.solver(self.name, opts_casadi, solver_opts)
+        # Initial guess of the nlpsol call (x0, lam_g0). to_function with no inputs
+        # bakes the current set_initial values into opti_f as constants, so they
+        # must be set before it. opti.lam_g is the raw nlpsol lam_g (CasADi sign,
+        # opti.g order, never sign-flipped, unlike opti.dual). Opti has no simple
+        # bounds, so there is no lam_x0. The values persist in opti, so 'zero'
+        # resets them explicitly (zero is also Opti's default)
+        if warm_start is None:
+            opti.set_initial(opti.x, np.zeros(opti.x.numel()))
+            opti.set_initial(opti.lam_g, np.zeros(opti.lam_g.numel()))
+        else:
+            opti.set_initial(opti.x, warm_start.x)
+            opti.set_initial(opti.lam_g, warm_start.lam_g)
+        opti_f = opti.to_function('opti_f', [], 
+                                  [opti.x, 
+                                   opti.f,
+                                   opti.lam_g], [],
+                                  ['x', 'obj', 'lam_g'])
         try:
             start_time = time.time()
             res = opti_f()
@@ -73,6 +121,7 @@ class OptiSolver(SolverBase):
             print(f"Solver {self.name}: FAILED (error: {e})")
             self.err_msg = str(e)
             return     
+        self.lam_g_sol = res['lam_g'].full().flatten()
         # stats = sol.stats()
         stats = opti_f.stats()
         # print(stats.keys())
@@ -99,22 +148,36 @@ class OptiSolver(SolverBase):
 class QpsolSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
         super().__init__(name, solver_opts, extra_casadi_opts)
+        self._conic_options = None  # option names of the plugin, see drop_unknown_warm_opts
+        self._warned_unknown_warm_opts = False
     
-    def solve(self, opti_generator):
+    def solve(self, opti_generator, warm_start=None):
         assert opti_generator.generated
         self.reset()
         qp = {
             'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
         }
-        if len(self.solver_opts) > 0:
-            self.opts_casadi[self.name] = self.solver_opts
+        solver_opts, opts_casadi = self.get_opts(warm_start)
+        if warm_start is not None:
+            self.drop_unknown_warm_opts(opts_casadi)
+        if len(solver_opts) > 0:
+            opts_casadi[self.name] = solver_opts
         # opts['printLevel'] = 'none'
         # for option_name, option_value in self.solver_opts.items():
         #     opts[option_name] = option_value
-        S = qpsol(self.name, self.name, qp, self.opts_casadi)
+        S = qpsol(self.name, self.name, qp, opts_casadi)
+        args = {'lbg': opti_generator.lbg, 'ubg': opti_generator.ubg}
+        if warm_start is not None:
+            # qpsol has the nlpsol signature and forwards x0 / lam_x0 / lam_g0 to the
+            # conic plugin as its x0 / lam_x0 / lam_a0 (CasADi signs, no conversion);
+            # whether the plugin uses them: see 'warm_start_used' in solver_meta.yaml.
+            # The QP data does not depend on x0 (it is extracted at x = 0)
+            args.update(x0=warm_start.x, lam_g0=warm_start.lam_g)
+            if warm_start.lam_x is not None:
+                args['lam_x0'] = warm_start.lam_x
         try:
             start_time = time.time()
-            r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
+            r = S(**args)        
             stop_time = time.time()
             self.t_solver_func_call = stop_time - start_time
         except Exception as e:
@@ -122,6 +185,8 @@ class QpsolSolver(SolverBase):
             self.err_msg = str(e)
             return
         x_sol = r['x'].full().flatten()
+        self.lam_g_sol = r['lam_g'].full().flatten()
+        self.lam_x_sol = r['lam_x'].full().flatten()
 
         stats = S.stats()
         self.nb_iter = stats['iter_count']
@@ -142,23 +207,47 @@ class QpsolSolver(SolverBase):
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
         
+    def drop_unknown_warm_opts(self, opts_casadi):
+        """Warm-start options the plugin does not have (an image built without
+        patches/casadi_warm_start.patch or casadi_piqp_warm_start.patch) make qpsol
+        throw: drop them, and log that the warm start is not used. (proxqp's
+        warm_start_* options also exist, unused, without the patch: not detectable.)"""
+        if self._conic_options is None:
+            self._conic_options = set(conic_options(self.name))
+        unknown = [k for k in self.warm_extra_casadi_opts if k not in self._conic_options]
+        if not unknown:
+            return
+        for k in unknown:
+            del opts_casadi[k]
+        self.warm_start_used = 'none'
+        if not self._warned_unknown_warm_opts:
+            print(f"WARNING: qpsol plugin '{self.name}' has no option(s) {unknown} "
+                  f"(image without the warm-start patches?): not warm-started")
+            self._warned_unknown_warm_opts = True
+
 class NlpsolSolver(SolverBase):
     def __init__(self, name, solver_opts={}, extra_casadi_opts={}):
         super().__init__(name, solver_opts, extra_casadi_opts)
         
-    def solve(self, opti_generator):
+    def solve(self, opti_generator, warm_start=None):
         assert opti_generator.generated
         self.reset()
         qp = {
             'x':opti_generator.opti.x, 'f':opti_generator.opti.f, 'g':opti_generator.opti.g
         }
         opts = {'expand':True}
-        if len(self.solver_opts) > 0:
-            opts[self.name] = self.solver_opts
+        solver_opts, _ = self.get_opts(warm_start)
+        if len(solver_opts) > 0:
+            opts[self.name] = solver_opts
         S = nlpsol(self.name, self.name, qp, opts)
+        args = {'lbg': opti_generator.lbg, 'ubg': opti_generator.ubg}
+        if warm_start is not None:
+            args.update(x0=warm_start.x, lam_g0=warm_start.lam_g)
+            if warm_start.lam_x is not None:
+                args['lam_x0'] = warm_start.lam_x
         try:
             start_time = time.time()
-            r = S(lbg=opti_generator.lbg, ubg=opti_generator.ubg)        
+            r = S(**args)        
             stop_time = time.time()
             self.t_solver_func_call = stop_time - start_time
         except Exception as e:
@@ -166,6 +255,8 @@ class NlpsolSolver(SolverBase):
             self.err_msg = str(e)
             return
         x_sol = r['x'].full().flatten()
+        self.lam_g_sol = r['lam_g'].full().flatten()
+        self.lam_x_sol = r['lam_x'].full().flatten()
         self.x_sol = x_sol
         self.obj_val = opti_generator.get_obj_val(self.x_sol)
 
@@ -182,7 +273,19 @@ class NlpsolSolver(SolverBase):
         if self.return_status != 'SOLVER_RET_SUCCESS' and self.err_msg is None:
             self.err_msg = self.return_status
         
+class _BlasfeoDvec(Structure):
+    # leading members of struct blasfeo_dvec (identical in blasfeo's HP and
+    # REFERENCE builds, blasfeo_common.h); the struct is never indexed by size
+    _fields_ = [('mem', c_void_p), ('pa', POINTER(c_double))]
+
+class _HpipmOcpQpSol(Structure):
+    # struct d_ocp_qp_sol (hpipm_d_ocp_qp_sol.h), acados' ocp_qp_out
+    _fields_ = [('dim', c_void_p), ('ux', c_void_p), ('pi', c_void_p), ('lam', c_void_p),
+                ('t', c_void_p), ('misc', c_void_p), ('memsize', c_size_t)]
+
 class AcadosSolver(SolverBase):
+    _warned_no_keep_primal_guess = False
+
     def __init__(self, name, full_name, solver_opts={}, extra_casadi_opts={}):
         super().__init__(name, solver_opts, extra_casadi_opts)
         name_elements = full_name.split('-')
@@ -195,9 +298,10 @@ class AcadosSolver(SolverBase):
         self.mode = name_elements[1]
         assert self.mode in ['speed', 'robust', 'balance']
         
-    def solve(self, opti_generator):
+    def solve(self, opti_generator, warm_start=None):
         assert opti_generator.generated
         self.reset()
+        warm_opts, _ = self.get_opts(warm_start)
         
         solver_opts = AcadosOcpQpOptions()
 
@@ -236,8 +340,15 @@ class AcadosSolver(SolverBase):
             solver_opts.qp_solver_iter_max = self.solver_opts['max_iter']
             solver_opts.iter_max = self.solver_opts['max_iter']
             
+        # HPIPM warm-start level, 'zero' mode keeps the default (0)
+        if 'warm_start' in warm_opts:
+            solver_opts.warm_start = warm_opts['warm_start']
+            
         solver = AcadosOcpQpSolver(opti_generator.ocp_acados, solver_opts)
         try:
+            if warm_start is not None:
+                # outside of the timed region
+                self.set_initial_iterate(solver, opti_generator, warm_start, warm_opts)
             start_time = time.time()
             status = solver.solve()
             stop_time = time.time()
@@ -258,6 +369,63 @@ class AcadosSolver(SolverBase):
             self.err_msg = str(e)
         finally:
             self.free_acados_solver(solver)
+
+    def set_initial_iterate(self, solver, opti_generator, warm_start, warm_opts):
+        """Write the warm start into the solver's qp_out before solve().
+
+        AcadosOcpQpSolver has no iterate setter, so ux, pi, lam and t are written
+        directly into qp_out (an HPIPM d_ocp_qp_sol: {dim, ux, pi, lam, t, ...},
+        each an array of blasfeo_dvec whose data are contiguous, stage-ordered
+        buffers; hpipm x_ocp_qp_sol.c). 'initialize_next_xcond_qp_from_qp_out'
+        makes the xcond solver condense qp_out into the iterate of the
+        (partially / fully) condensed QP before the HPIPM call (one-shot flag,
+        acados ocp_qp_xcond_solver.c); without it, qp_out is ignored. HPIPM's
+        warm_start level decides what it keeps: 1 the primal, 2 also pi, lam, t
+        (lam, t clipped from below at 0.1), 3 everything (lam, t clipped at
+        lam0_min, t0_min).
+
+        acados zeroes the primal right before every HPIPM call (QPs in an SQP are
+        in delta space); 'keep_primal_guess' (patches/acados_warm_start.patch)
+        turns that off. Without the patch only the duals are used. Full
+        condensing keeps the primal (controls and x0) and lam/t only (the dense
+        QP has no pi); partial condensing with cond_N < N keeps the pi of each
+        block's last stage only.
+        """
+        ws = warm_start.hpipm_stages(opti_generator.sampler, opti_generator.ocp_acados.lg,
+                                     opti_generator.ocp_acados.ug, opti_generator.ocp_acados.C,
+                                     opti_generator.ocp_acados.D)
+        N = len(ws['x']) - 1
+        # ux of a stage is [u, x] (no slacks)
+        ux = [np.concatenate([ws['u'][k], ws['x'][k]]) if k < N else ws['x'][N] for k in range(N + 1)]
+        sol = _HpipmOcpQpSol.from_address(solver.c_out)
+        for field, values in [('ux', ux), ('pi', ws['pi']), ('lam', ws['lam']), ('t', ws['t'])]:
+            data = np.concatenate(values) if len(values) else np.zeros(0)
+            if data.size == 0:
+                continue
+            # pa of stage 0 = start of the contiguous buffer of all stages
+            pa = _BlasfeoDvec.from_address(getattr(sol, field)).pa
+            np.ctypeslib.as_array(pa, shape=(data.size,))[:] = data
+
+        lib = solver._AcadosOcpQpSolver__acados_lib
+        def opts_set(field, value):
+            # set after construction, so the hpipm_mode preset does not overwrite it
+            lib.ocp_qp_xcond_solver_opts_set(solver.c_config, solver.c_opts, field.encode('utf-8'), byref(value))
+        opts_set('initialize_next_xcond_qp_from_qp_out', c_bool(True))
+        for field in ['lam0_min', 't0_min']:
+            if field in warm_opts:
+                opts_set(field, c_double(warm_opts[field]))
+        if warm_opts.get('keep_primal_guess', False):
+            # an option unknown to an unpatched acados makes HPIPM exit(), so check first
+            try:
+                lib.ocp_qp_hpipm_has_keep_primal_guess
+            except AttributeError:
+                if not AcadosSolver._warned_no_keep_primal_guess:
+                    print("WARNING: acados lacks 'keep_primal_guess' (patches/acados_warm_start.patch): "
+                          "hpipm is warm-started with the duals only")
+                    AcadosSolver._warned_no_keep_primal_guess = True
+                self.warm_start_used = 'dual'
+            else:
+                opts_set('keep_primal_guess', c_int(1))
 
     @staticmethod
     def free_acados_solver(solver):

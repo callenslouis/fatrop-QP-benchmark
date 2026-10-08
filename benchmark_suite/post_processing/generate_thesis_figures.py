@@ -10,6 +10,8 @@ from benchmark_suite.post_processing.plot_style import get_legend_elements, get_
 # thesis-specific style: only fatrop / fatrop-qp in color, other solvers gray with markers
 STYLE_CONFIG = load_style_config(Path(__file__).parent / "plot_style_thesis.yaml")
 from benchmark_suite.post_processing.rel_error_dist import plot_rel_error_distribution_from_df
+from benchmark_suite.post_processing.per_mode import plot_per_mode, split_by_mode
+from benchmark_suite.logging.logger import read_log_csv
 
 # LaTeX document dimensions, in TeX points: check with \the\textwidth and \makeatletter\f@size\makeatother
 TEXTWIDTH_PT = 276.0  # article class on a5paper without the geometry package
@@ -31,10 +33,11 @@ def latexify():
     plt.rcParams.update(params)
  
 def load_log(path_str):
-    return pd.read_csv(path_str)
+    return read_log_csv(path_str)
 
-def plot_compare_fatrop_and_fatrop_qp(df, folder):
-    # compare relative t_algorithm and nb_iter of fatrop and fatrop-qp for problems where both succeeded
+def plot_compare_fatrop_and_fatrop_qp(df, folder, mode):
+    # compare relative t_algorithm and nb_iter of fatrop and fatrop-qp for problems where both succeeded,
+    # within one initial-guess mode (df must hold a single mode)
     df_ok = df[df['success'] & df['ref_success']]
     
     df_fatrop = df_ok[df_ok['solver'] == 'fatrop']
@@ -54,7 +57,7 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder):
     metrics = [('rel_t_algorithm', '$(t_\\mathrm{fatrop\\textrm{-}qp} - t_\\mathrm{fatrop}) / t_\\mathrm{fatrop}$ [\\%]'),
                ('rel_nb_iter', '$(n_\\mathrm{fatrop\\textrm{-}qp} - n_\\mathrm{fatrop}) / n_\\mathrm{fatrop}$ [\\%]')]
 
-    print(f"fatrop-qp vs fatrop (reference), {len(df_compare)} problems where both succeeded:")
+    print(f"fatrop-qp vs fatrop (reference), {mode} initial guess, {len(df_compare)} problems where both succeeded:")
     for field, xlabel in metrics:
         values = 100 * df_compare[field].values
         print(f"  {field}: median {np.median(values):.1f} %, mean {np.mean(values):.1f} %, "
@@ -69,8 +72,9 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder):
         ax.set_xlabel(xlabel)
         ax.set_ylabel('number of problems')
         ax.grid(True, axis='y', alpha=0.3)
+        ax.set_title(f'{mode} initial guess')
         fig.tight_layout()
-        plt.savefig(f'{folder}/fatrop_vs_fatrop_qp_{field}.png', dpi=300, bbox_inches='tight')
+        plt.savefig(f'{folder}/fatrop_vs_fatrop_qp_{field}_{mode}.png', dpi=300, bbox_inches='tight')
         plt.close(fig)
 
     # for the case where both solvers succeeded and have the same number of iterations, count how many iterations there were. For each number of iterations, print a count of how many times both solvers had that number of iterations at the same problem. This is useful to see if there are any patterns in the number of iterations where both solvers succeed. Also show percentage
@@ -84,21 +88,24 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder):
 
 
 def plot(data, file_name_appendix, folder):
-    plot_time_profile_from_df(data, time_field='t_algorithm', 
-                              show=False, save=True, 
-                              no_legend=True,
-                              xlabel='$t_\mathrm{solve}$ [s]',
-                              ylabel='problems solved [\\%]',
-                              file_name_appendix=file_name_appendix,
-                              output_folder=folder,
-                              style_config=STYLE_CONFIG)
-    plot_iter_profile_from_df(data, show=False, save=True,
-                              no_legend=True,
-                              xlabel='$t_\mathrm{solve}$ [s]',
-                              ylabel='problems solved [\\%]',
-                              file_name_appendix=file_name_appendix,
-                              output_folder=folder,
-                              style_config=STYLE_CONFIG)
+    # one figure per initial-guess mode
+    plot_per_mode(plot_time_profile_from_df, data, 'time_profile', use_df=True,
+                  time_field='t_algorithm',
+                  show=False, save=True,
+                  no_legend=True,
+                  xlabel='$t_\mathrm{solve}$ [s]',
+                  ylabel='problems solved [\\%]',
+                  file_name_appendix=file_name_appendix,
+                  output_folder=folder,
+                  style_config=STYLE_CONFIG)
+    plot_per_mode(plot_iter_profile_from_df, data, 'iter_profile', use_df=True,
+                  show=False, save=True,
+                  no_legend=True,
+                  xlabel='$t_\mathrm{solve}$ [s]',
+                  ylabel='problems solved [\\%]',
+                  file_name_appendix=file_name_appendix,
+                  output_folder=folder,
+                  style_config=STYLE_CONFIG)
     
 def create_legend_figure(data, folder, textwidth_pt=TEXTWIDTH_PT, fontsize_pt=FONTSIZE_PT):
     # legend as wide (= as few rows) as fits in \textwidth, with text at the LaTeX font size;
@@ -135,10 +142,12 @@ if __name__ == "__main__":
     create_legend_figure(data, figure_path)
         
     plot(data, file_name_appendix='all', folder=figure_path)
-    plot_rel_error_distribution_from_df(data, solvers=None, show=False, save=True,
-                                       file_name_appendix='all', field='rel_obj_diff', add_scatter=True,
-                                       output_folder=figure_path, style_config=STYLE_CONFIG)
-    plot_compare_fatrop_and_fatrop_qp(data, figure_path)
+    plot_per_mode(plot_rel_error_distribution_from_df, data, 'rel_obj_diff_dist', use_df=True,
+                  solvers=None, show=False, save=True,
+                  file_name_appendix='all', field='rel_obj_diff', add_scatter=True,
+                  output_folder=figure_path, style_config=STYLE_CONFIG)
+    for mode, data_mode in split_by_mode(data):
+        plot_compare_fatrop_and_fatrop_qp(data_mode, figure_path, mode)
     
     # filter on problems with no inequalities
     data_no_ineq = data[data['max_ng_ineq'] == 0]

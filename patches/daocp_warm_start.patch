@@ -1,0 +1,77 @@
+diff --git a/include/daocp.h b/include/daocp.h
+index 59f2eac..b0b6470 100644
+--- a/include/daocp.h
++++ b/include/daocp.h
+@@ -91,6 +91,15 @@ void daocp_solve(daocp_args* args, daocp_qp* qp, void* ws, daocp_sol* sol);
+ void daocp_update_problem(
+     void* ws, daocp_qp* qp, f64* x0, struct blasfeo_dvec* rq,
+     f64** lbx, f64** ubx, f64** lbu, f64** ubu, f64** cl, f64** cu);
++// Warm start: seed the working set before daocp_solve(), after
++// daocp_workspace_memory_assign() (which empties it). active[t] (may be NULL)
++// holds one entry per inequality of stage t, in the order of sol->lam[t]:
++// [bounds u (nbu); bounds x (nbx); general (ng)], with 0 inactive, -1 active at
++// the lower bound, +1 active at the upper bound. Constraints that are linearly
++// dependent on the ones added before are skipped, as are x bounds at t = 0.
++// A wrong guess is corrected by the solver (its multiplier gets the wrong sign
++// and the constraint is removed). Returns the number of constraints added.
++u32 daocp_set_working_set(void* ws, daocp_qp* qp, i32** active);
+ daocp_status daocp_workspace_status(void* ws);
+ u32 daocp_workspace_iterations(void* ws);
+ 
+diff --git a/src/interface.c b/src/interface.c
+index dd4b905..5d39421 100644
+--- a/src/interface.c
++++ b/src/interface.c
+@@ -609,6 +609,52 @@ void daocp_update_problem(
+                  lbx, ubx, lbu, ubu, cl, cu);
+ }
+ 
++u32 daocp_set_working_set(void* ws, daocp_qp* qp, i32** active)
++{
++    daocp_workspace* wrk = (daocp_workspace*) ws;
++    u32 N = qp->dims.N;
++    u32 n_added = 0;
++    for (u32 t=0; t<=N; ++t) {
++        if (!active[t]) continue;
++        u32 nbu = qp->dims.nbu[t];
++        u32 nbx = qp->dims.nbx[t];
++        u32 ng = qp->dims.ng[t];
++        for (u32 i=0; i<nbu+nbx+ng; ++i) {
++            if (active[t][i] == 0) continue;
++            // Same constraint description as the selection routines
++            daocp_constraint constr;
++            constr.t = t;
++            constr.is_upper = active[t][i] > 0;
++            constr.is_soft = 0;
++            if (i < nbu) {
++                constr.idx = i;
++                constr.type = DAOCP_BOUND_U;
++            } else if (i < nbu+nbx) {
++                constr.idx = i - nbu;
++                constr.type = DAOCP_BOUND_X;
++            } else {
++                constr.idx = i - nbu - nbx;
++                constr.type = wrk->contypes[t][constr.idx];
++            }
++            // x0 is fixed, there are no controls at the last stage
++            if ((constr.type == DAOCP_BOUND_X && t == 0) || (constr.type == DAOCP_BOUND_U && t == N))
++                continue;
++            if (daocp_is_active(wrk, t, constr.idx, constr.type)) continue;
++
++            // Adding a constraint starts its multiplier at zero, so the seeded
++            // working set is dual feasible
++            daocp_add_to_working_set(wrk, qp, &constr, 0);
++            if (wrk->singular) {
++                // Linearly dependent on the working set: take it out again
++                daocp_remove_from_working_set(wrk, qp, wrk->as.n_active-1);
++            } else {
++                ++n_added;
++            }
++        }
++    }
++    return n_added;
++}
++
+ daocp_status daocp_workspace_status(void* ws)
+ {
+     return ((daocp_workspace*) ws)->status;

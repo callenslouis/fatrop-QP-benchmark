@@ -5,7 +5,8 @@ Run with:
 
 Loads a log CSV (defaults to the most recently modified file in
 benchmark_suite/logs/, switchable via a dropdown), lets the user
-pick which solvers to include, filter problems by dimension ranges
+pick the initial-guess mode ('zero' / 'warm'; everything shown covers
+that mode only), which solvers to include, filter problems by dimension ranges
 (N, nx, nu, ng_eq, ng_ineq), and renders a solver profile plot
 (cumulative % of problems solved vs. time or iteration count),
 matching the style of benchmark_suite.post_processing.time_profile
@@ -18,6 +19,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from benchmark_suite.logging.logger import initial_guess_modes, read_log_csv
 from benchmark_suite.post_processing.plot_style import get_solver_styles, load_style_config
 
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
@@ -69,8 +71,9 @@ def list_log_files(log_dir):
 
 # @st.cache_data
 def load_log(path_str, mtime):
-    """mtime is included only to bust the cache if the file changes on disk."""
-    return pd.read_csv(path_str)
+    """mtime is included only to bust the cache if the file changes on disk.
+    Old logs without an 'initial_guess' column are read as 'zero'."""
+    return read_log_csv(path_str)
 
 
 def main():
@@ -85,6 +88,12 @@ def main():
     selected_label = st.sidebar.selectbox("Log file", labels, index=0)
     csv_path = log_files[labels.index(selected_label)]
     df = load_log(str(csv_path), csv_path.stat().st_mtime)
+
+    # filter on the initial-guess mode before anything else, so that all
+    # counts, sliders and profiles cover the selected mode only
+    modes = initial_guess_modes(df)
+    mode = st.sidebar.radio("Initial guess", options=modes, index=0, horizontal=True)
+    df = df[df['initial_guess'] == mode]
     df = add_derived_columns(df)
 
     st.sidebar.caption(f"{len(df)} rows, {df['problem'].nunique()} problems")
@@ -171,7 +180,7 @@ def main():
     ax.set_xlabel(f'{x_field} {x_unit}')
     ax.set_ylabel('problems solved [%]')
     ax.set_ylim(0, 100)
-    ax.set_title('Solver profile')
+    ax.set_title(f'Solver profile ({mode} initial guess)')
     ax.legend(loc='center left', bbox_to_anchor=(1.0, 0.5))
     ax.grid(True, which='both', alpha=0.3)
     fig.subplots_adjust(right=0.75)

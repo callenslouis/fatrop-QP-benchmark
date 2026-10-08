@@ -1,0 +1,118 @@
+diff --git a/casadi/interfaces/piqp/piqp_interface.cpp b/casadi/interfaces/piqp/piqp_interface.cpp
+index 3b0f26be7..2f03807af 100644
+--- a/casadi/interfaces/piqp/piqp_interface.cpp
++++ b/casadi/interfaces/piqp/piqp_interface.cpp
+@@ -77,6 +77,10 @@ namespace casadi {
+      {{"piqp",
+        {OT_DICT,
+         "const Options to be passed to piqp."}},
++      {"warm_start",
++       {OT_BOOL,
++        "Warm start from x0, lam_x0 and lam_a0 (PIQP Solver::set_warm_start, "
++        "which also enables settings.warm_start) [Default: false]."}},
+      }
+   };
+ 
+@@ -84,9 +88,13 @@ namespace casadi {
+     // Initialize the base classes
+     Conic::init(opts);
+ 
++    warm_start_ = false;
++
+     // Read options
+     for (auto&& op : opts) {
+-      if (op.first=="piqp") {
++      if (op.first=="warm_start") {
++        warm_start_ = op.second;
++      } else if (op.first=="piqp") {
+         const Dict& opts = op.second;
+         for (auto&& op : opts) {
+             if (op.first == "rho_init") {
+@@ -312,6 +320,40 @@ namespace casadi {
+     G_spa.setFromTriplets(m->tripletList.begin(), m->tripletList.end());
+     m->tripletList.clear();
+ 
++    // Warm start: x0, and the CasADi multipliers split like the constraint rows
++    // above: equality rows -> y, inequality rows -> z_l, z_u >= 0 and x bounds ->
++    // z_bl, z_bu >= 0, with CasADi's lam = z_u - z_l (as for the multipliers copied
++    // back below)
++    Eigen::VectorXd ws_x, ws_y, ws_z_l, ws_z_u, ws_z_bl, ws_z_bu;
++    if (warm_start_) {
++      ws_x = Eigen::VectorXd::Zero(nx_);
++      casadi_copy(arg[CONIC_X0], nx_, ws_x.data());
++      ws_y = Eigen::VectorXd::Zero(n_eq);
++      ws_z_l = Eigen::VectorXd::Zero(n_ineq);
++      ws_z_u = Eigen::VectorXd::Zero(n_ineq);
++      ws_z_bl = Eigen::VectorXd::Zero(nx_);
++      ws_z_bu = Eigen::VectorXd::Zero(nx_);
++      const double* lam_a0 = arg[CONIC_LAM_A0];
++      if (lam_a0) {
++        for (casadi_int k = 0; k < na_; ++k) {
++          if (is_equality[k]) {
++            ws_y[number_of_prev_equality[k]] = lam_a0[k];
++          } else {
++            ws_z_u[number_of_prev_inequality[k]] = std::max(lam_a0[k], 0.);
++            ws_z_l[number_of_prev_inequality[k]] = std::max(-lam_a0[k], 0.);
++          }
++        }
++      }
++      const double* lam_x0 = arg[CONIC_LAM_X0];
++      if (lam_x0) {
++        for (casadi_int i = 0; i < nx_; ++i) {
++          ws_z_bu[i] = std::max(lam_x0[i], 0.);
++          ws_z_bl[i] = std::max(-lam_x0[i], 0.);
++        }
++      }
++    }
++    typedef piqp::optional<piqp::CVecRef<double>> WarmStartVec;
++
+     m->fstats.at("preprocessing").toc();
+ 
+     // Solve Problem using PIQP 0.6.0+ API with double-sided inequality constraints
+@@ -327,6 +369,11 @@ namespace casadi {
+             A_spa, m->eq_b_vector,
+             G_spa, ineq_lb_vector, ineq_ub_vector,
+             m->lbx_vector, m->ubx_vector);
++        if (warm_start_) {
++          // after setup, as PIQP requires
++          solver.set_warm_start(ws_x, WarmStartVec(ws_y), WarmStartVec(ws_z_l), WarmStartVec(ws_z_u),
++                                WarmStartVec(ws_z_bl), WarmStartVec(ws_z_bu));
++        }
+         m->status = solver.solve();
+         m->d_qp.iter_count = solver.result().info.iter;
+         m->setup_time = solver.result().info.setup_time;
+@@ -351,6 +398,11 @@ namespace casadi {
+             Eigen::MatrixXd(A_spa), m->eq_b_vector,
+             Eigen::MatrixXd(G_spa), ineq_lb_vector, ineq_ub_vector,
+             m->lbx_vector, m->ubx_vector);
++        if (warm_start_) {
++          // after setup, as PIQP requires
++          solver.set_warm_start(ws_x, WarmStartVec(ws_y), WarmStartVec(ws_z_l), WarmStartVec(ws_z_u),
++                                WarmStartVec(ws_z_bl), WarmStartVec(ws_z_bu));
++        }
+         m->status = solver.solve();
+         m->d_qp.iter_count = solver.result().info.iter;
+         m->setup_time = solver.result().info.setup_time;
+@@ -428,6 +480,8 @@ namespace casadi {
+   PiqpInterface::PiqpInterface(DeserializingStream& s) : Conic(s) {
+     std::size_t tmp;
+     s.version("PiqpInterface", 1);
++    // warm start option is not serialized
++    warm_start_ = false;
+     s.unpack("PiqpInterface::nnzH", nnzH_);
+     s.unpack("PiqpInterface::nnzA", nnzA_);
+     s.unpack("PiqpInterface::settings::rho_init", settings_.rho_init);
+diff --git a/casadi/interfaces/piqp/piqp_interface.hpp b/casadi/interfaces/piqp/piqp_interface.hpp
+index 04196fde3..d3e6e9153 100644
+--- a/casadi/interfaces/piqp/piqp_interface.hpp
++++ b/casadi/interfaces/piqp/piqp_interface.hpp
+@@ -152,6 +152,9 @@ namespace casadi {
+     // Derived in finalize() from settings_.kkt_solver: dense_cholesky -> dense
+     bool sparse_backend_;
+ 
++    // Warm start from x0, lam_x0, lam_a0 (Solver::set_warm_start, PIQP warm_start branch)
++    bool warm_start_;
++
+     void serialize_body(SerializingStream &s) const override;
+ 
+     /** \brief Deserialize with type disambiguation */

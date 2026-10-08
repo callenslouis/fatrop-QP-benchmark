@@ -1,0 +1,136 @@
+diff --git a/acados/dense_qp/dense_qp_hpipm.c b/acados/dense_qp/dense_qp_hpipm.c
+index cf9b15ad..5c7c6d34 100644
+--- a/acados/dense_qp/dense_qp_hpipm.c
++++ b/acados/dense_qp/dense_qp_hpipm.c
+@@ -91,6 +91,7 @@ void dense_qp_hpipm_opts_initialize_default(void *config_, void *dims_, void *op
+ 
+     opts->print_level = 0;
+     opts->m_relax = 0.0;
++    opts->keep_primal_guess = 0;
+ 
+     return;
+ }
+@@ -140,6 +141,11 @@ void dense_qp_hpipm_opts_set(void *config_, void *opts_, const char *field, void
+         double *m_relax = (double *) value;
+         opts->m_relax = *m_relax;
+     }
++    else if (!strcmp(field, "keep_primal_guess"))
++    {
++        int *keep_primal_guess = (int *) value;
++        opts->keep_primal_guess = *keep_primal_guess;
++    }
+     else
+     {
+         d_dense_qp_ipm_arg_set((char *) field, value, opts->hpipm_opts);
+@@ -278,10 +284,14 @@ int dense_qp_hpipm(void *config, void *qp_in_, void *qp_out_, void *opts_, void
+     dense_qp_hpipm_opts *opts = opts_;
+     dense_qp_hpipm_memory *mem = mem_;
+ 
+-    // zero primal solution
++    // zero primal solution, unless it is a primal guess to warm start from
++    // (keep_primal_guess, used with HPIPM warm_start >= 1)
+     int nv = qp_in->dim->nv;
+     int ns = qp_in->dim->ns;
+-    blasfeo_dvecse(nv+2*ns, 0.0, qp_out->v, 0);
++    if (!opts->keep_primal_guess)
++    {
++        blasfeo_dvecse(nv+2*ns, 0.0, qp_out->v, 0);
++    }
+ 
+     if (opts->m_relax)
+     {
+diff --git a/acados/dense_qp/dense_qp_hpipm.h b/acados/dense_qp/dense_qp_hpipm.h
+index 4fe2a45f..75f8544e 100644
+--- a/acados/dense_qp/dense_qp_hpipm.h
++++ b/acados/dense_qp/dense_qp_hpipm.h
+@@ -29,6 +29,7 @@ typedef struct dense_qp_hpipm_opts_
+     struct d_dense_qp_ipm_arg *hpipm_opts;
+     double m_relax;
+     int print_level;
++    int keep_primal_guess;  // 1: do not zero the primal of qp_out before the HPIPM call
+ } dense_qp_hpipm_opts;
+ 
+ 
+diff --git a/acados/ocp_qp/ocp_qp_hpipm.c b/acados/ocp_qp/ocp_qp_hpipm.c
+index 9e0b922e..7fef59ae 100644
+--- a/acados/ocp_qp/ocp_qp_hpipm.c
++++ b/acados/ocp_qp/ocp_qp_hpipm.c
+@@ -102,6 +102,7 @@ void ocp_qp_hpipm_opts_initialize_default(void *config_, void *dims_, void *opts
+     ocp_qp_hpipm_opts_overwrite_mode_opts(opts);
+     opts->print_level = 0;
+     opts->m_relax = 0.0;
++    opts->keep_primal_guess = 0;
+ 
+     return;
+ }
+@@ -152,6 +153,11 @@ void ocp_qp_hpipm_opts_set(void *config_, void *opts_, const char *field, void *
+         double *m_relax = (double *) value;
+         opts->m_relax = *m_relax;
+     }
++    else if (!strcmp(field, "keep_primal_guess"))
++    {
++        int *keep_primal_guess = (int *) value;
++        opts->keep_primal_guess = *keep_primal_guess;
++    }
+     else
+     {
+         d_ocp_qp_ipm_arg_set((char *) field, value, opts->hpipm_opts);
+@@ -161,6 +167,13 @@ void ocp_qp_hpipm_opts_set(void *config_, void *opts_, const char *field, void *
+ }
+ 
+ 
++int ocp_qp_hpipm_has_keep_primal_guess(void)
++{
++    return 1;
++}
++
++
++
+ void ocp_qp_hpipm_opts_get(void *config_, void *opts_, const char *field, void *value)
+ {
+     ocp_qp_hpipm_opts *opts = opts_;
+@@ -302,15 +315,19 @@ int ocp_qp_hpipm(void *config_, void *qp_in_, void *qp_out_, void *opts_, void *
+     ocp_qp_hpipm_opts *opts = opts_;
+     ocp_qp_hpipm_memory *mem = mem_;
+ 
+-    // zero primal solution
++    // zero primal solution, unless it is a primal guess to warm start from
++    // (keep_primal_guess, used with HPIPM warm_start >= 1)
+     int ii;
+     int N = qp_in->dim->N;
+     int *nx = qp_in->dim->nx;
+     int *nu = qp_in->dim->nu;
+     int *ns = qp_in->dim->ns;
+-    for(ii=0; ii<=N; ii++)
++    if (!opts->keep_primal_guess)
+     {
+-        blasfeo_dvecse(nu[ii]+nx[ii]+2*ns[ii], 0.0, qp_out->ux+ii, 0);
++        for(ii=0; ii<=N; ii++)
++        {
++            blasfeo_dvecse(nu[ii]+nx[ii]+2*ns[ii], 0.0, qp_out->ux+ii, 0);
++        }
+     }
+ 
+     if (opts->m_relax)
+diff --git a/acados/ocp_qp/ocp_qp_hpipm.h b/acados/ocp_qp/ocp_qp_hpipm.h
+index ee71997d..c171c18d 100644
+--- a/acados/ocp_qp/ocp_qp_hpipm.h
++++ b/acados/ocp_qp/ocp_qp_hpipm.h
+@@ -28,6 +28,7 @@ typedef struct ocp_qp_hpipm_opts_
+     struct d_ocp_qp_ipm_arg *hpipm_opts;
+     int print_level;
+     double m_relax;
++    int keep_primal_guess;  // 1: do not zero the primal of qp_out before the HPIPM call
+ } ocp_qp_hpipm_opts;
+ 
+ 
+@@ -54,6 +55,9 @@ void ocp_qp_hpipm_opts_initialize_default(void *config, void *dims, void *opts_)
+ void ocp_qp_hpipm_opts_update(void *config, void *dims, void *opts_);
+ //
+ void ocp_qp_hpipm_opts_set(void *config_, void *opts_, const char *field, void *value);
++// returns 1: lets interfaces detect that the 'keep_primal_guess' option exists
++// (an unknown option makes HPIPM exit)
++int ocp_qp_hpipm_has_keep_primal_guess(void);
+ //
+ acados_size_t ocp_qp_hpipm_memory_calculate_size(void *config, void *dims, void *opts_);
+ //

@@ -1,0 +1,391 @@
+diff --git a/casadi/interfaces/daocp/daocp_conic_interface.cpp b/casadi/interfaces/daocp/daocp_conic_interface.cpp
+index 0726af8b6..6e2acc3fc 100644
+--- a/casadi/interfaces/daocp/daocp_conic_interface.cpp
++++ b/casadi/interfaces/daocp/daocp_conic_interface.cpp
+@@ -78,6 +78,17 @@ namespace casadi {
+         "Declare failure (NOT_STATIONARY) when DAOCP reports success but the Lagrangian "
+         "gradient exceeds stationarity_tol*(1+max(|Hx|,|g|)), e.g. because R+B'PB is "
+         "singular. Default 1e-6, <=0 disables the check."}},
++      {"warm_start",
++       {OT_BOOL,
++        "Seed DAOCP's working set with the inequalities whose multiplier in lam_x0/lam_a0 "
++        "is nonzero (sign: active bound). DAOCP removes wrongly guessed constraints. "
++        "x0 is not used: the dual active-set method starts from the unconstrained "
++        "solution. Default false."}},
++      {"warm_start_active_tol",
++       {OT_DOUBLE,
++        "Warm start: an inequality is guessed active at its upper (lower) bound if its "
++        "multiplier is > (<) +-warm_start_active_tol*max(1, |[lam_x0; lam_a0]|_inf). "
++        "Default 1e-6."}},
+       {"daocp",
+        {OT_DICT,
+         "Options to be passed to DAOCP: "
+@@ -94,6 +105,8 @@ namespace casadi {
+     bool manual = false;
+     Dict daocp_opts;
+     stationarity_tol_ = 1e-6;
++    warm_start_ = false;
++    warm_start_active_tol_ = 1e-6;
+ 
+     // Read options
+     for (auto&& op : opts) {
+@@ -113,6 +126,10 @@ namespace casadi {
+         daocp_opts = op.second;
+       } else if (op.first=="stationarity_tol") {
+         stationarity_tol_ = op.second;
++      } else if (op.first=="warm_start") {
++        warm_start_ = op.second;
++      } else if (op.first=="warm_start_active_tol") {
++        warm_start_active_tol_ = op.second;
+       } else if (op.first=="structure_detection") {
+         std::string v = op.second;
+         if (v=="auto") {
+@@ -383,6 +400,7 @@ namespace casadi {
+     return_status = "not solved";
+     iter = -1;
+     qp_setup_time = setup_time = solve_time = 0;
++    warm_start_n_active = 0;
+     res_stat = 0;
+     res_pr = 0;
+   }
+@@ -602,6 +620,33 @@ namespace casadi {
+     // Riccati factorization and unconstrained LQR solve
+     daocp_workspace_memory_assign(&dims, &m->qp, get_ptr(m->ws_mem));
+     t_setup = clock::now();
++    // Warm start: seed the (now empty) working set with the inequalities whose
++    // multiplier is nonzero; CasADi's sign (> 0: upper bound active) is DAOCP's.
++    // Counted in solve_time, as part of the dual active-set solve
++    m->warm_start_n_active = 0;
++    if (warm_start_) {
++      double lam_max = 1;
++      if (d_qp->lam_x0) lam_max = std::max(lam_max, casadi_norm_inf(nx_, d_qp->lam_x0));
++      if (d_qp->lam_a0) lam_max = std::max(lam_max, casadi_norm_inf(na_, d_qp->lam_a0));
++      double tol = warm_start_active_tol_*lam_max;
++      auto guess = [tol](const double* lam, casadi_int i) -> i32 {
++        if (!lam) return 0;
++        return lam[i] > tol ? 1 : lam[i] < -tol ? -1 : 0;
++      };
++      m->ws_active.resize(N_+1);
++      m->ws_active_ptr.resize(N_+1);
++      for (casadi_int k=0;k<=N_;++k) {
++        const DaocpMemory::Stage& s = m->stages[k];
++        std::vector<i32>& a = m->ws_active[k];
++        a.clear();
++        for (const auto& v : s.bu_src) a.push_back(guess(d_qp->lam_x0, v));
++        for (const auto& v : s.bx_src) a.push_back(guess(d_qp->lam_x0, v));
++        for (const auto& r : s.g_src) a.push_back(guess(d_qp->lam_a0, r));
++        m->ws_active_ptr[k] = a.empty() ? nullptr : get_ptr(a);
++      }
++      m->warm_start_n_active = daocp_set_working_set(get_ptr(m->ws_mem), &m->qp,
++                                                     get_ptr(m->ws_active_ptr));
++    }
+     // Dual active-set iterations
+     daocp_solve(const_cast<daocp_args*>(&args_), &m->qp, get_ptr(m->ws_mem), &m->sol);
+     auto t_solve = clock::now();
+@@ -753,6 +798,7 @@ namespace casadi {
+     daocp["setup_time"] = m->setup_time;
+     daocp["solve_time"] = m->solve_time;
+     daocp["res_stat"] = m->res_stat;
++    daocp["warm_start_n_active"] = m->warm_start_n_active;
+     daocp["res_pr"] = m->res_pr;
+     stats["daocp"] = daocp;
+     return stats;
+@@ -786,6 +832,9 @@ namespace casadi {
+     s.unpack("DaocpInterface::primal_tol", args_.primal_tol);
+     s.unpack("DaocpInterface::dual_tol", args_.dual_tol);
+     s.unpack("DaocpInterface::stationarity_tol", stationarity_tol_);
++    // warm start options are not serialized
++    warm_start_ = false;
++    warm_start_active_tol_ = 1e-6;
+     args_.max_iter = static_cast<u32>(max_iter);
+     args_.selection = static_cast<daocp_selection>(selection);
+     set_blocks();
+diff --git a/casadi/interfaces/daocp/daocp_conic_interface.hpp b/casadi/interfaces/daocp/daocp_conic_interface.hpp
+index 94a1e1c95..ed9d3281e 100644
+--- a/casadi/interfaces/daocp/daocp_conic_interface.hpp
++++ b/casadi/interfaces/daocp/daocp_conic_interface.hpp
+@@ -116,6 +116,12 @@ namespace casadi {
+     double setup_time;
+     // daocp_solve: the dual active-set iterations [s]
+     double solve_time;
++    // Warm start: guessed working set per stage, in DAOCP's lam order
++    // [bounds u; bounds x; general], -1/0/+1 (see daocp_set_working_set)
++    std::vector<std::vector<i32>> ws_active;
++    std::vector<i32*> ws_active_ptr;
++    // Number of constraints daocp_set_working_set added
++    casadi_int warm_start_n_active;
+     // Infinity norm of the Lagrangian gradient after recovering the dynamics multipliers
+     double res_stat;
+     // Largest constraint/bound violation
+@@ -219,6 +225,10 @@ namespace casadi {
+ 
+     // Relative tolerance on the stationarity residual of a solution DAOCP reports as solved
+     double stationarity_tol_;
++
++    // Seed the working set from lam_x0/lam_a0, and the activity threshold
++    bool warm_start_;
++    double warm_start_active_tol_;
+   };
+ 
+ } // namespace casadi
+diff --git a/casadi/interfaces/proxqp/proxqp_interface.cpp b/casadi/interfaces/proxqp/proxqp_interface.cpp
+index bbf1d54dc..58037738c 100644
+--- a/casadi/interfaces/proxqp/proxqp_interface.cpp
++++ b/casadi/interfaces/proxqp/proxqp_interface.cpp
+@@ -64,10 +64,11 @@ namespace casadi {
+         "const proxqp options."}},
+       {"warm_start_primal",
+        {OT_BOOL,
+-        "Use x input to warmstart [Default: true]."}},
++        "Use x0 input to warmstart (ProxQP initial guess WARM_START) [Default: false]."}},
+       {"warm_start_dual",
+        {OT_BOOL,
+-        "Use y and z input to warmstart [Default: true]."}}
++        "Use lam_a0 and lam_x0 input to warmstart: equality multipliers -> y, "
++        "inequality and x bound multipliers -> z [Default: false]."}}
+      }
+   };
+ 
+@@ -75,8 +76,10 @@ namespace casadi {
+     // Initialize the base classes
+     Conic::init(opts);
+ 
+-    warm_start_primal_ = true;
+-    warm_start_dual_ = true;
++    // false: without a warm start, ProxQP keeps its default initial guess
++    // (EQUALITY_CONSTRAINED_INITIAL_GUESS)
++    warm_start_primal_ = false;
++    warm_start_dual_ = false;
+ 
+     // Read options
+     for (auto&& op : opts) {
+@@ -319,6 +322,35 @@ namespace casadi {
+     } else {
+       m->lb_vector << m->lbx_vector;
+     }
++    // Warm start: x0, and the CasADi multipliers split like the constraint rows above
++    // (equality rows -> y, inequality rows then x bounds -> z). ProxQP's y and z have
++    // CasADi's sign, see the multipliers copied back below
++    typedef proxsuite::optional<Eigen::Ref<const Eigen::VectorXd>> WarmStartVec;
++    Eigen::VectorXd x_ws, y_ws, z_ws;
++    if (warm_start_primal_) {
++      x_ws = Eigen::VectorXd::Zero(nx_);
++      casadi_copy(arg[CONIC_X0], nx_, x_ws.data());
++    }
++    if (warm_start_dual_) {
++      y_ws = Eigen::VectorXd::Zero(n_eq);
++      z_ws = Eigen::VectorXd::Zero(n_ineq);
++      if (arg[CONIC_LAM_A0]) {
++        for (casadi_int k=0; k<na_; ++k) {
++          if (lhs_equals_rhs_constraint[k]) {
++            y_ws[k - number_of_prev_inequality[k]] = arg[CONIC_LAM_A0][k];
++          } else {
++            z_ws[k - number_of_prev_equality[k]] = arg[CONIC_LAM_A0][k];
++          }
++        }
++      }
++      if (arg[CONIC_LAM_X0] && n_constraints_x > 0) {
++        casadi_copy(arg[CONIC_LAM_X0], nx_, z_ws.data() + m->lba_vector.size());
++      }
++    }
++    auto warm_start_vec = [](const Eigen::VectorXd& v, bool use) {
++      return use ? WarmStartVec(v) : WarmStartVec(proxsuite::nullopt);
++    };
++    bool warm_start = warm_start_primal_ || warm_start_dual_;
+     m->fstats.at("preprocessing").toc();
+ 
+     // Solve Problem
+@@ -333,7 +365,14 @@ namespace casadi {
+       m->sparse_solver.settings = settings_;
+       m->sparse_solver.settings.compute_timings = true;
+ 
+-      m->sparse_solver.solve();
++      if (warm_start) {
++        // sets settings.initial_guess = WARM_START
++        m->sparse_solver.solve(warm_start_vec(x_ws, warm_start_primal_),
++                               warm_start_vec(y_ws, warm_start_dual_),
++                               warm_start_vec(z_ws, warm_start_dual_));
++      } else {
++        m->sparse_solver.solve();
++      }
+       m->setup_time = 1e-6*m->sparse_solver.results.info.setup_time;  // [us] -> [s]
+       m->solve_time = 1e-6*m->sparse_solver.results.info.solve_time;
+ 
+@@ -351,7 +390,14 @@ namespace casadi {
+       m->dense_solver.settings = settings_;
+       m->dense_solver.settings.compute_timings = true;
+ 
+-      m->dense_solver.solve();
++      if (warm_start) {
++        // sets settings.initial_guess = WARM_START
++        m->dense_solver.solve(warm_start_vec(x_ws, warm_start_primal_),
++                              warm_start_vec(y_ws, warm_start_dual_),
++                              warm_start_vec(z_ws, warm_start_dual_));
++      } else {
++        m->dense_solver.solve();
++      }
+       m->setup_time = 1e-6*m->dense_solver.results.info.setup_time;  // [us] -> [s]
+       m->solve_time = 1e-6*m->dense_solver.results.info.solve_time;
+ 
+@@ -387,11 +433,12 @@ namespace casadi {
+       } else {
+         Eigen::VectorXd lam_a(na_);
+ 
++        // y and z are indexed per type, not by the CasADi row
+         for (int k=0; k<lhs_equals_rhs_constraint.size(); ++k) {
+           if (lhs_equals_rhs_constraint[k]) {
+-            lam_a[k] = m->results_y->coeff(k);
++            lam_a[k] = m->results_y->coeff(k - number_of_prev_inequality[k]);
+           } else {
+-            lam_a[k] = m->results_z->coeff(k);
++            lam_a[k] = m->results_z->coeff(k - number_of_prev_equality[k]);
+           }
+         }
+         casadi_copy(lam_a.data(), na_, res[CONIC_LAM_A]);
+diff --git a/casadi/interfaces/qpoases/qpoases_interface.cpp b/casadi/interfaces/qpoases/qpoases_interface.cpp
+index ce02a29ac..eaa4e47fa 100644
+--- a/casadi/interfaces/qpoases/qpoases_interface.cpp
++++ b/casadi/interfaces/qpoases/qpoases_interface.cpp
+@@ -25,6 +25,9 @@
+ 
+ #include "qpoases_interface.hpp"
+ 
++#include <cmath>
++#include <memory>
++
+ // Bug in qpOASES?
+ #define ALLOW_QPROBLEMB true
+ #define ALLOW_ALL_OPTIONS
+@@ -185,7 +188,17 @@ namespace casadi {
+         "Tolerance for nonzero curvature tests."}},
+       {"enableInertiaCorrection",
+        {OT_BOOL,
+-        "Should working set be repaired when negative curvature is discovered during hotstart."}}
++        "Should working set be repaired when negative curvature is discovered during hotstart."}},
++      {"warm_start",
++       {OT_BOOL,
++        "Warm start the first call (init) from x0, lam_x0 and lam_a0: qpOASES' xOpt, "
++        "yOpt and a working set guessed from the multipliers [default: false]. "
++        "Later calls on the same memory hotstart from the previous working set as before."}},
++      {"warm_start_active_tol",
++       {OT_DOUBLE,
++        "Warm start: a bound/constraint is guessed active at its upper (lower) bound if "
++        "its multiplier is > (<) +-warm_start_active_tol*max(1, |[lam_x0; lam_a0]|_inf) "
++        "[default: 1e-6]."}}
+      }
+   };
+ 
+@@ -201,6 +214,8 @@ namespace casadi {
+     max_cputime_ = -1;
+     ops_.setToDefault();
+     linsol_plugin_ = "ma27";
++    warm_start_ = false;
++    warm_start_active_tol_ = 1e-6;
+ 
+     // Read options
+     for (auto&& op : opts) {
+@@ -233,6 +248,10 @@ namespace casadi {
+         max_nWSR_ = op.second;
+       } else if (op.first=="CPUtime") {
+         max_cputime_ = op.second;
++      } else if (op.first=="warm_start") {
++        warm_start_ = op.second;
++      } else if (op.first=="warm_start_active_tol") {
++        warm_start_active_tol_ = op.second;
+       } else if (op.first=="printLevel") {
+         ops_.printLevel = to_PrintLevel(op.second);
+       } else if (op.first=="enableRamping") {
+@@ -316,6 +335,7 @@ namespace casadi {
+     alloc_w(na_, true); // lba
+     alloc_w(na_, true); // uba
+     alloc_w(nx_+na_, true); // dual
++    alloc_w(nx_+na_, true); // warm start: dual guess
+   }
+ 
+   int QpoasesInterface::init_mem(void* mem) const {
+@@ -377,6 +397,35 @@ namespace casadi {
+     double* ubA=w; w += na_;
+     casadi_copy(arg[CONIC_UBA], na_, ubA);
+ 
++    // Warm start, first call only (init; later calls hotstart): primal/dual guess and
++    // the working set guessed from the signs of the multipliers. All null otherwise,
++    // which are init()'s defaults. qpOASES' dual is the negative of CasADi's (see
++    // getDualSolution below), i.e. > 0 at an active lower bound
++    const double* xOpt = nullptr;
++    double* yOpt = w; w += nx_+na_;
++    std::unique_ptr<qpOASES::Bounds> guessed_bounds;
++    std::unique_ptr<qpOASES::Constraints> guessed_constraints;
++    if (warm_start_ && !m->called_once) {
++      xOpt = arg[CONIC_X0];
++      casadi_copy(arg[CONIC_LAM_X0], nx_, yOpt);
++      casadi_copy(arg[CONIC_LAM_A0], na_, yOpt+nx_);
++      double lam_max = 1;
++      for (casadi_int i=0; i<nx_+na_; ++i) lam_max = std::fmax(lam_max, std::fabs(yOpt[i]));
++      double tol = warm_start_active_tol_*lam_max;
++      auto guessed_status = [tol](double lam) {
++        return lam > tol ? qpOASES::ST_UPPER : lam < -tol ? qpOASES::ST_LOWER : qpOASES::ST_INACTIVE;
++      };
++      guessed_bounds.reset(new qpOASES::Bounds(nx_));
++      for (casadi_int i=0; i<nx_; ++i) guessed_bounds->setupBound(i, guessed_status(yOpt[i]));
++      guessed_constraints.reset(new qpOASES::Constraints(na_));
++      for (casadi_int i=0; i<na_; ++i) {
++        guessed_constraints->setupConstraint(i, guessed_status(yOpt[nx_+i]));
++      }
++      casadi_scal(nx_+na_, -1., yOpt);
++    } else {
++      yOpt = nullptr;
++    }
++
+     // Return flag
+     casadi_int flag;
+ 
+@@ -408,7 +457,8 @@ namespace casadi {
+       if (m->called_once) {
+         flag = m->sqp->hotstart(m->h, g, m->a, lb, ub, lbA, ubA, nWSR, cputime_ptr);
+       } else {
+-        flag = m->sqp->init(m->h, g, m->a, lb, ub, lbA, ubA, nWSR, cputime_ptr);
++        flag = m->sqp->init(m->h, g, m->a, lb, ub, lbA, ubA, nWSR, cputime_ptr,
++                            xOpt, yOpt, guessed_bounds.get(), guessed_constraints.get());
+       }
+       m->fstats.at("solver").toc();
+ 
+@@ -431,13 +481,14 @@ namespace casadi {
+           m->qp->reset();
+           flag = m->qp->init(h, g, lb, ub, nWSR, cputime_ptr);
+         } else {
+-          flag = m->qp->init(h, g, lb, ub, nWSR, cputime_ptr);
++          flag = m->qp->init(h, g, lb, ub, nWSR, cputime_ptr, xOpt, yOpt, guessed_bounds.get());
+         }
+       } else {
+         if (m->called_once) {
+           flag = m->sqp->hotstart(h, g, a, lb, ub, lbA, ubA, nWSR, cputime_ptr);
+         } else {
+-          flag = m->sqp->init(h, g, a, lb, ub, lbA, ubA, nWSR, cputime_ptr);
++          flag = m->sqp->init(h, g, a, lb, ub, lbA, ubA, nWSR, cputime_ptr,
++                              xOpt, yOpt, guessed_bounds.get(), guessed_constraints.get());
+         }
+       }
+       m->fstats.at("solver").toc();
+@@ -948,6 +999,9 @@ namespace casadi {
+     s.unpack("QpoasesInterface::schur", schur_);
+     s.unpack("QpoasesInterface::max_schur", max_schur_);
+     s.unpack("QpoasesInterface::linsol_plugin", linsol_plugin_);
++    // warm start options are not serialized
++    warm_start_ = false;
++    warm_start_active_tol_ = 1e-6;
+     ops_.setToDefault();
+     casadi_int print_level;
+     s.unpack("QpoasesInterface::ops::printLevel", print_level);
+diff --git a/casadi/interfaces/qpoases/qpoases_interface.hpp b/casadi/interfaces/qpoases/qpoases_interface.hpp
+index b4d8ea9e5..71cc95102 100644
+--- a/casadi/interfaces/qpoases/qpoases_interface.hpp
++++ b/casadi/interfaces/qpoases/qpoases_interface.hpp
+@@ -193,6 +193,8 @@ namespace casadi {
+     bool schur_;
+     casadi_int max_schur_;
+     std::string linsol_plugin_;
++    bool warm_start_;
++    double warm_start_active_tol_;
+     ///@}
+ 
+     /// Throw error

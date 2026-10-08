@@ -313,10 +313,9 @@ class HangingChainQPGenerator:
         
         self.opti.minimize(obj)
         
-        for k in range(N + 1):
-            self.opti.set_initial(xx[k], x_lin[k])
-        for k in range(N):
-            self.opti.set_initial(uu[k], u_lin[k])
+        # no initial guess (x_lin/u_lin are only the linearization point): the
+        # SolverSuite sets it, zero in 'zero' mode and the perturbed reference
+        # solution in 'warm' mode, like for every other generator
 
         self.lbg = lbg
         self.ubg = ubg

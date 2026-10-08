@@ -15,7 +15,9 @@ SILENT = True if nb_problems > 10 else 0
 # suite = SolverSuite(['fatrop-qp'])
 # suite = SolverSuite(['fatrop-opti'])
 # suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'qpoases', 'proxqp', 'osqp', 'piqp'])
-suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp'])
+# initial_guesses: 'zero' (cold, no initial guess) and/or 'warm' (perturbed reference solution)
+suite = SolverSuite(['fatrop', 'fatrop-opti', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp'],
+                    initial_guesses=('zero', 'warm'))
 suite.add_hpipm_variants()
 
 suite.silent = SILENT
@@ -45,10 +47,11 @@ if nb_problems > 1:
     print(f"\nLogged results to {csv_path}")
     print(f"Logged summary to {summary_path}")
     
-    plot_time_profile(logger, time_field='t_solver_func_call', show=True)
-    # plot_time_profile(logger, time_field='t_solver_func_call')
-    plot_iter_profile(logger, show=True)
-    plot_rel_error_distribution(logger, show=True)
-    plot_rel_error_distribution(logger, field='rel_obj_diff', show=True)
-    # plot_rel_error_distribution(logger, solvers=['fatrop', 'ipopt'], show=True)
-    plot_fatrop_sub_timing(logger, show=True)
+    # one figure per initial-guess mode
+    plot_per_mode(plot_time_profile, logger, 'time_profile', time_field='t_solver_func_call', show=True)
+    # plot_per_mode(plot_time_profile, logger, 'time_profile', time_field='t_solver_func_call')
+    plot_per_mode(plot_iter_profile, logger, 'iter_profile', show=True)
+    plot_per_mode(plot_rel_error_distribution, logger, 'rel_err_norm_dist', show=True)
+    plot_per_mode(plot_rel_error_distribution, logger, 'rel_obj_diff_dist', field='rel_obj_diff', show=True)
+    # plot_per_mode(plot_rel_error_distribution, logger, 'rel_err_norm_dist', solvers=['fatrop', 'ipopt'], show=True)
+    plot_per_mode(plot_fatrop_sub_timing, logger, 'fatrop_sub_timing', show=True)

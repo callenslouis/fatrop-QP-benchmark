@@ -12,7 +12,7 @@ import glob
 import pandas as pd
 
 from benchmark_suite import *
-from benchmark_suite.logging.logger import DEFAULT_LOG_DIR
+from benchmark_suite.logging.logger import DEFAULT_LOG_DIR, read_log_csv
 
 log_dir = DEFAULT_LOG_DIR
 
@@ -39,10 +39,12 @@ print("Combining:")
 for p in csv_paths:
     print(f"  {p}")
 
+# the zero and warm records of one problem share its 'problem' index, so a
+# constant offset per file keeps them paired
 dfs = []
 problem_offset = 0
 for p in csv_paths:
-    df = pd.read_csv(p)
+    df = read_log_csv(p)  # old logs without 'initial_guess' are read as 'zero'
     df['problem'] += problem_offset
     problem_offset = df['problem'].max() + 1
     dfs.append(df)
@@ -60,8 +62,9 @@ csv_path, summary_path = logger.save(name="combined")
 print(f"\nLogged combined results to {csv_path}")
 print(f"Logged combined summary to {summary_path}")
 
-plot_time_profile(logger, time_field='t_solver_func_call', show=True)
-plot_iter_profile(logger, show=True)
-plot_rel_error_distribution(logger, show=True)
-plot_rel_error_distribution(logger, field='rel_obj_diff', show=True)
-plot_fatrop_sub_timing(logger, show=True)
+# one figure per initial-guess mode
+plot_per_mode(plot_time_profile, logger, 'time_profile', time_field='t_solver_func_call', show=True)
+plot_per_mode(plot_iter_profile, logger, 'iter_profile', show=True)
+plot_per_mode(plot_rel_error_distribution, logger, 'rel_err_norm_dist', show=True)
+plot_per_mode(plot_rel_error_distribution, logger, 'rel_obj_diff_dist', field='rel_obj_diff', show=True)
+plot_per_mode(plot_fatrop_sub_timing, logger, 'fatrop_sub_timing', show=True)

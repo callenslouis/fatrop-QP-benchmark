@@ -50,7 +50,9 @@ qp_gen = HangingChainQPGenerator(model, N=N_HORIZON)
 # ---------------------------------------------------------------------
 # solver suite
 # ---------------------------------------------------------------------
-suite = SolverSuite(['ipopt', 'ipopt-accurate', 'fatrop', 'fatrop-qp', 'fatrop-opti', 'proxqp', 'osqp'])#, 'qpoases'])
+# initial_guesses: 'zero' (cold, no initial guess) and/or 'warm' (perturbed reference solution)
+suite = SolverSuite(['ipopt', 'ipopt-accurate', 'fatrop', 'fatrop-qp', 'fatrop-opti', 'proxqp', 'osqp'],#, 'qpoases'],
+                    initial_guesses=('zero', 'warm'))
 suite.add_hpipm_variants()
 suite.silent = SILENT
 logger = Logger(reference_solver='ipopt-accurate')
@@ -70,7 +72,8 @@ def loop_body_mpc(step, x_curr, x_ref, u_ref, x_lin, u_lin, override_control=Non
     suite.solve(qp_gen)
     logger.log(suite, problem=qp_gen)
 
-    ref_solver = suite.solvers['ipopt-accurate']
+    # closed loop: apply the reference solver's cold (zero initial guess) solution
+    ref_solver = suite.get_cold_result('ipopt-accurate')
     if ref_solver.x_sol is None:
         raise RuntimeError(f"Reference solver failed to solve MPC step {step}")
     x_traj, u_traj = qp_gen.extract_trajectory(ref_solver.x_sol)
@@ -102,8 +105,9 @@ logger.print_all_error_messages()
 # ---------------------------------------------------------------------
 # post-processing: solver benchmark plots (one "problem" per MPC step)
 # ---------------------------------------------------------------------
-plot_time_per_iteration(logger, time_field='t_total', show=False, save=True)
-plot_rel_error_distribution(logger, show=False, save=True)
+# one figure per initial-guess mode
+plot_per_mode(plot_time_per_iteration, logger, 'time_per_iteration', time_field='t_total', show=False, save=True)
+plot_per_mode(plot_rel_error_distribution, logger, 'rel_err_norm_dist', show=False, save=True)
 
 # ---------------------------------------------------------------------
 # chain-shape visualization
