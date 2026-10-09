@@ -7,6 +7,14 @@ one Logger per finished worker, None for workers that never finished.
 This script does what run_parallel_benchmark.py would have done after its
 main loop: merge, print summaries, save the combined CSV, and plot.
 
+apt-get update && apt-get install gdb
+MAIN=$(pgrep -o -f run_parallel_benchmark.py); echo $MAIN
+gdb -p $MAIN -batch \
+  -ex 'call (int)PyGILState_Ensure()' \
+  -ex 'call (int)PyRun_SimpleString("import pickle, __main__; f = open(\"/fatrop-QP-benchmark/worker_loggers.pkl\", \"wb\"); pickle.dump(__main__.worker_loggers, f); f.close()")' \
+  -ex 'call (void)PyGILState_Release($1)'
+python3 finish_rescued_benchmark.py worker_loggers.pkl
+
 Usage: python3 finish_rescued_benchmark.py [path/to/worker_loggers.pkl]
 """
 import sys
