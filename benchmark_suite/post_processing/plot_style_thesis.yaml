@@ -13,7 +13,7 @@ families:
   ipopt: "#999999"
   proxqp: "#999999"
   qpoases: "#999999"
-  daqp: "#999999"
+  daocp: "#999999"
   ipqp: "#999999"
 
 # all modes of a family share the family color; markers distinguish them
@@ -32,12 +32,12 @@ markers:
   hpipm-robust: {marker: "v"}
   osqp: {marker: "s"}
   piqp: {marker: "P"}
-  clarabel: {marker: "X"}
+  clarabel: {marker: "h"}
   ipopt: {marker: "o"}
   ipopt-accurate: {marker: "o", fillstyle: none}
   proxqp: {marker: "D"}
   qpoases: {marker: "*"}
-  daqp: {marker: "h"}
+  daocp: {marker: "x"}
   ipqp: {marker: "<"}
 
 default_color: "#666666"

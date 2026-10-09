@@ -72,7 +72,7 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder, mode):
         ax.set_xlabel(xlabel)
         ax.set_ylabel('number of problems')
         ax.grid(True, axis='y', alpha=0.3)
-        ax.set_title(f'{mode} initial guess')
+        # ax.set_title(f'{mode} initial guess')
         fig.tight_layout()
         plt.savefig(f'{folder}/fatrop_vs_fatrop_qp_{field}_{mode}.png', dpi=300, bbox_inches='tight')
         plt.close(fig)
@@ -97,7 +97,9 @@ def plot(data, file_name_appendix, folder):
                   ylabel='problems solved [\\%]',
                   file_name_appendix=file_name_appendix,
                   output_folder=folder,
-                  style_config=STYLE_CONFIG)
+                  style_config=STYLE_CONFIG,
+                  title=False,
+                  xlim=(2*1e-5, 3*1e0))
     plot_per_mode(plot_iter_profile_from_df, data, 'iter_profile', use_df=True,
                   show=False, save=True,
                   no_legend=True,
@@ -105,7 +107,9 @@ def plot(data, file_name_appendix, folder):
                   ylabel='problems solved [\\%]',
                   file_name_appendix=file_name_appendix,
                   output_folder=folder,
-                  style_config=STYLE_CONFIG)
+                  style_config=STYLE_CONFIG,
+                  title=False,
+                  xlim=(0.8, 8*1e2))
     
 def create_legend_figure(data, folder, textwidth_pt=TEXTWIDTH_PT, fontsize_pt=FONTSIZE_PT):
     # legend as wide (= as few rows) as fits in \textwidth, with text at the LaTeX font size;
@@ -114,21 +118,24 @@ def create_legend_figure(data, folder, textwidth_pt=TEXTWIDTH_PT, fontsize_pt=FO
     textwidth_in = textwidth_pt / 72.27  # TeX points -> inches
     fig = plt.figure(figsize=(textwidth_in, 2))
     renderer = fig.canvas.get_renderer()
-    for ncol in range(len(legend_elements), 0, -1):
-        legend = fig.legend(handles=legend_elements, loc='center', ncol=ncol, fontsize=fontsize_pt,
-                            frameon=False, columnspacing=1.0, handlelength=1.5, handletextpad=0.5,
-                            borderpad=0.0)
-        if legend.get_window_extent(renderer).width / fig.dpi <= textwidth_in:
-            break
-        legend.remove()
-    print(f"legend: {ncol} columns, {legend.get_window_extent(renderer).width / fig.dpi * 72.27:.0f}pt wide "
-          f"(textwidth {textwidth_pt}pt)")
+    # for ncol in range(len(legend_elements), 0, -1):
+    #     legend = fig.legend(handles=legend_elements, loc='center', ncol=ncol, fontsize=fontsize_pt,
+    #                         frameon=False, columnspacing=1.0, handlelength=1.5, handletextpad=0.5,
+    #                         borderpad=0.0)
+    #     if legend.get_window_extent(renderer).width / fig.dpi <= textwidth_in:
+    #         break
+    #     legend.remove()
+    # print(f"legend: {ncol} columns, {legend.get_window_extent(renderer).width / fig.dpi * 72.27:.0f}pt wide "
+    #       f"(textwidth {textwidth_pt}pt)")
+    legend = fig.legend(handles=legend_elements, loc='center', ncol=2, fontsize=fontsize_pt,
+                        frameon=False, columnspacing=1.0, handlelength=1.5, handletextpad=0.5,
+                        borderpad=0.0)
     fig.savefig(f"{folder}/legend.pdf", bbox_inches='tight', pad_inches=0.01)
     plt.close(fig)
 
 if __name__ == "__main__":
     script_folder = Path(__file__).parent
-    log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_results.csv"
+    log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_results_warm.csv"
     figure_path = script_folder / ".." / "output-thesis"
     figure_path.mkdir(exist_ok=True)
     
@@ -137,6 +144,7 @@ if __name__ == "__main__":
     
     # discard full condensing and no condensing variants
     data = data[~data['solver'].str.contains('full|none')]
+    print(data['solver'].unique())
     
     # obtain a legend figure
     create_legend_figure(data, figure_path)
@@ -153,10 +161,14 @@ if __name__ == "__main__":
     data_no_ineq = data[data['max_ng_ineq'] == 0]
     plot(data_no_ineq, file_name_appendix='no_ineq', folder=figure_path)
     
+    # filter on problems with ng_ineq >= 0.5*(nx + nu)
+    data_no_ineq = data[data['max_ng_ineq'] >= 0.5 * (data['max_nx'] + data['max_nu'])]
+    plot(data_no_ineq, file_name_appendix='many_ineq', folder=figure_path)
+    
     # filter on small problems
     data_small = data[(data['max_nx'] <= 5) & (data['max_nu'] <= 5)]
     plot(data_small, file_name_appendix='small', folder=figure_path)
     
     # filter on large problems
-    data_large = data[(data['max_nx'] > 10) & (data['max_nu'] > 10)]
+    data_large = data[(data['max_nx'] >= 15) & (data['max_nu'] >= 15)]
     plot(data_large, file_name_appendix='large', folder=figure_path)

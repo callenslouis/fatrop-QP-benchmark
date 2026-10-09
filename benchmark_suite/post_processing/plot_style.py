@@ -141,5 +141,10 @@ def get_legend_elements(solver_names, **kwargs):
         style = styles.get(name, {})
         kwargs = line_kwargs(style)
         kwargs.pop('markevery', None)
+        
+        # if name contains partial, drop it
+        if 'partial' in name:
+            name = name.replace('-partial', '')
+        
         legend_elements.append(Line2D([0], [0], label=name, **kwargs))
     return legend_elements
