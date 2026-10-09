@@ -59,6 +59,7 @@ class Logger():
         obj_ref = reference.obj_val if reference is not None else None
         ref_success = reference.return_status == 'SOLVER_RET_SUCCESS' if reference is not None else None
         dims = self._problem_dims(problem)
+        is_eq = self._equality_mask(problem)
         warm_start = solver_suite.warm_start_settings
         if 'warm' in solver_suite.initial_guesses and 'warm' not in solver_suite.results:
             self.nb_warm_skipped += 1
@@ -88,6 +89,7 @@ class Logger():
                     'obj_val': solver.obj_val,
                     'rel_err_norm': rel_err_norm,
                     'rel_obj_diff': rel_obj_diff,
+                    **self._constraint_violation(problem, solver.x_sol, is_eq),
                     'err_msg': solver.err_msg,
                     # what the solver consumed of the warm start: 'none' (zero mode,
                     # or a solver that ignores it), 'primal', 'dual' or 'primal+dual'
@@ -103,6 +105,34 @@ class Logger():
                             continue
                         record[f'{solver.name}_{k}'] = v
                 self.records.append(record)
+
+    @staticmethod
+    def _equality_mask(problem):
+        """Boolean mask of the equality constraints (lbg == ubg) of the problem,
+        in opti.g order; None if the problem cannot report its violation."""
+        if problem is None or not hasattr(problem, 'get_constraint_violation'):
+            return None
+        return np.asarray(problem.lbg, dtype=float).flatten() == np.asarray(problem.ubg, dtype=float).flatten()
+
+    @staticmethod
+    def _constraint_violation(problem, x_sol, is_eq):
+        """Absolute constraint violation of x_sol (see the generators'
+        get_constraint_violation), reduced to its infinity norm over all
+        constraints (max_viol), the equalities (max_viol_eq) and the
+        inequalities (max_viol_ineq). A group without constraints is NaN;
+        all are None when there is no solution or no problem."""
+        if x_sol is None or is_eq is None:
+            return {'max_viol': None, 'max_viol_eq': None, 'max_viol_ineq': None}
+        viol = problem.get_constraint_violation(x_sol)
+
+        def inf_norm(v):
+            return float(np.max(v)) if v.size else np.nan
+
+        return {
+            'max_viol': inf_norm(viol),
+            'max_viol_eq': inf_norm(viol[is_eq]),
+            'max_viol_ineq': inf_norm(viol[~is_eq]),
+        }
 
     @staticmethod
     def _problem_dims(problem):
@@ -159,6 +189,8 @@ class Logger():
                 nb_problems=('problem', 'count'),
                 nb_success=('success', 'sum'),
             )
+            # logs written before the constraint violation was logged have no max_viol
+            viol_aggs = {'worst_max_viol': ('max_viol', 'max')} if 'max_viol' in df_ok.columns else {}
             summary_ok = df_ok.groupby('solver').agg(
                 mean_nb_iter=('nb_iter', 'mean'),
                 mean_t_total=('t_total', 'mean'),
@@ -166,6 +198,7 @@ class Logger():
                 mean_t_algorithm=('t_algorithm', 'mean'),
                 mean_rel_err_norm=('rel_err_norm', 'mean'),
                 mean_rel_obj_diff=('rel_obj_diff', 'mean'),
+                **viol_aggs,
             )
             summary = summary.join(summary_ok)
             lines.append(f"\n\n=== initial guess: {mode} ({df_mode['problem'].nunique()} problems) ===")

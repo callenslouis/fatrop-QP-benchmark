@@ -342,6 +342,19 @@ class HangingChainQPGenerator:
         # obj += 0.5 * xN.T @ self.sampler.quadratic_cost[N] @ xN + self.sampler.linear_cost[N].T @ xN
         # return obj
 
+    def get_constraint_violation(self, x_sol):
+        """Per-constraint violation max(lbg - g, 0, g - ubg) of x_sol, in opti.g
+        order (the constraints the qpsol solvers get with self.lbg / self.ubg)."""
+        assert self.generated
+        # one Function per generated problem, shared by the x_sol of all solvers
+        if getattr(self, '_g_fun_opti', None) is not self.opti:
+            self._g_fun = Function('g_fun', [self.opti.x], [self.opti.g])
+            self._g_fun_opti = self.opti
+        g = self._g_fun(x_sol).full().flatten()
+        lbg = np.asarray(self.lbg, dtype=float).flatten()
+        ubg = np.asarray(self.ubg, dtype=float).flatten()
+        return np.maximum(np.maximum(lbg - g, g - ubg), 0.0)
+
     def extract_trajectory(self, x_sol):
         N = self.N
         nx = self.nx

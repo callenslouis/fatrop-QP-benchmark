@@ -1,4 +1,5 @@
 from .dimension_sampler import DimensionSampler
+import numpy as np
 from casadi import *
 from acados_template import *
 import json
@@ -35,7 +36,20 @@ class OptiGenerator():
         assert self.generated
         tmp = Function('tmp', [self.opti.x], [self.opti.f])
         return tmp(x_sol).full().flatten()[0]
-    
+
+    def get_constraint_violation(self, x_sol):
+        """Per-constraint violation max(lbg - g, 0, g - ubg) of x_sol, in opti.g
+        order (the constraints the qpsol solvers get with self.lbg / self.ubg)."""
+        assert self.generated
+        # one Function per generated problem, shared by the x_sol of all solvers
+        if getattr(self, '_g_fun_opti', None) is not self.opti:
+            self._g_fun = Function('g_fun', [self.opti.x], [self.opti.g])
+            self._g_fun_opti = self.opti
+        g = self._g_fun(x_sol).full().flatten()
+        lbg = np.asarray(self.lbg, dtype=float).flatten()
+        ubg = np.asarray(self.ubg, dtype=float).flatten()
+        return np.maximum(np.maximum(lbg - g, g - ubg), 0.0)
+
     def generate(self):
         self.sampler.sample()
         if self.dummy_mode:

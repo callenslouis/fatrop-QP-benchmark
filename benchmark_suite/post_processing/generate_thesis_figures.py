@@ -154,6 +154,14 @@ if __name__ == "__main__":
                   solvers=None, show=False, save=True,
                   file_name_appendix='all', field='rel_obj_diff', add_scatter=True,
                   output_folder=figure_path, style_config=STYLE_CONFIG)
+    # logs written before the constraint violation was logged have no max_viol
+    if 'max_viol' in data.columns and data['max_viol'].notna().any():
+        plot_per_mode(plot_rel_error_distribution_from_df, data, 'constraint_viol_dist', use_df=True,
+                      solvers=None, show=False, save=True,
+                      file_name_appendix='all', field='max_viol', add_scatter=True,
+                      output_folder=figure_path, style_config=STYLE_CONFIG)
+    else:
+        print(f"{log_path.name} has no constraint violation (max_viol): skipping constraint_viol_dist")
     for mode, data_mode in split_by_mode(data):
         plot_compare_fatrop_and_fatrop_qp(data_mode, figure_path, mode)
     

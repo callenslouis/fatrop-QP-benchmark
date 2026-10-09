@@ -8,18 +8,30 @@ from benchmark_suite.post_processing.plot_style import get_solver_styles, load_s
 _FIELD_LABELS = {
     'rel_err_norm': 'relative solution error  ||x - x_ref|| / ||x_ref||',
     'rel_obj_diff': 'relative objective error',#  |f - f_ref| / |f_ref|',
+    'max_viol': 'max. constraint violation',
+    'max_viol_eq': 'max. equality constraint violation',
+    'max_viol_ineq': 'max. inequality constraint violation',
 }
 
 _FIELD_TITLES = {
     'rel_err_norm': 'Distribution of solution relative error',
     'rel_obj_diff': 'Distribution of objective relative error',
+    'max_viol': 'Distribution of constraint violation',
+    'max_viol_eq': 'Distribution of equality constraint violation',
+    'max_viol_ineq': 'Distribution of inequality constraint violation',
 }
+
+# fields measured against the reference solution: only problems the reference
+# solved are plotted. The constraint violation is a property of the solution
+# alone and needs no reference
+_REF_FIELDS = ('rel_err_norm', 'rel_obj_diff')
 
 def plot_rel_error_distribution_from_df(df, solvers=None, **kwargs):
     """Plot the distribution of a relative error metric across problems for each solver.
 
     Shows a boxplot with an overlaid jittered strip of individual problem points.
-    Only problems where both the solver and the reference succeeded are included.
+    Only problems where the solver succeeded are included, and for the fields
+    measured against the reference (_REF_FIELDS) also the reference.
 
     Parameters
     ----------
@@ -28,7 +40,8 @@ def plot_rel_error_distribution_from_df(df, solvers=None, **kwargs):
     solvers : list[str] | None
         Subset of solver names to include. Defaults to all solvers in the log.
     **kwargs :
-        field        – column to plot: 'rel_err_norm' (default) or 'rel_obj_diff'
+        field        – column to plot: 'rel_err_norm' (default), 'rel_obj_diff',
+                       'max_viol', 'max_viol_eq' or 'max_viol_ineq'
         ax           – existing Axes to draw on (creates a new figure if None)
         show         – bool, default True
         save         – bool, default True
@@ -48,7 +61,9 @@ def plot_rel_error_distribution_from_df(df, solvers=None, **kwargs):
     add_scatter = kwargs.get('add_scatter', True)
     jitter = kwargs.get('jitter', 0.08)
 
-    df_ok = df[df['success'] & df['ref_success'] & df[field].notna()]
+    df_ok = df[df['success'] & df[field].notna()]
+    if field in _REF_FIELDS:
+        df_ok = df_ok[df_ok['ref_success']]
 
     if solvers is not None:
         df_ok = df_ok[df_ok['solver'].isin(solvers)]
