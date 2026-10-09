@@ -8,8 +8,9 @@ nb_problems = 5000
 nb_workers = 50
 nb_problems_per_worker = int(nb_problems / nb_workers)
 SILENT = True if nb_problems_per_worker > 10 else 0
+SILENT = True
 
-solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp']
+solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'proxqp', 'osqp', 'piqp', 'daocp']
 add_hpipm_variants = True
 # 'zero' (cold, no initial guess) and/or 'warm' (perturbed reference solution)
 initial_guesses = ('zero', 'warm')

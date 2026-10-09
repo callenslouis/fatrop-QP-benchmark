@@ -1,7 +1,7 @@
 # Plotting style for the thesis figures (see generate_thesis_figures.py).
 #
-# Same format as plot_style.yaml. Only fatrop / fatrop-qp - the focus of the
-# thesis - are drawn in color, with thicker lines. All other solvers are gray
+# Same format as plot_style.yaml. Only fatrop / fatrop-qp / fatrop-qp-fast - the
+# focus of the thesis - are drawn in color, with thicker lines. All other solvers are gray
 # and told apart by markers; the gray level groups solver families.
 
 families:
@@ -47,3 +47,4 @@ default_linewidth: 1.0
 overrides:
   fatrop: {linewidth: 2.0}
   fatrop-qp: {color: "#0b3d91", linewidth: 2.0}
+  fatrop-qp-fast: {color: "#56b4e9", linewidth: 2.0}

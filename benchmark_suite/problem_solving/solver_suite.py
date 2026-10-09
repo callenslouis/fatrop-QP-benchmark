@@ -112,7 +112,8 @@ class SolverSuite:
             self.solvers[name].warm_start_support = self.solver_meta['warm_start_used'].get(name, 'none')
                 
     def add_hpipm_variants(self, modes=['speed', 'robust', 'balance'], 
-                           condensing=['none', 'full', 'partial']):
+                           condensing=['none']):
+                        #    condensing=['none', 'full', 'partial']):
         hpipm_solvers = []
         for m in modes:
             for c in condensing:

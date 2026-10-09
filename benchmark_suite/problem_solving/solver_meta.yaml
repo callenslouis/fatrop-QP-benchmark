@@ -5,6 +5,7 @@ casadi_interface_type:
   fatrop-opti: 'opti'
   fatrop: 'qpsol'
   fatrop-qp: 'qpsol'
+  fatrop-qp-fast: 'qpsol'
   hpipm-speed-none: 'acados'
   hpipm-speed-partial: 'acados'
   hpipm-speed-full: 'acados'
@@ -23,6 +24,7 @@ casadi_interface_type:
 casadi_plugin_name:
   fatrop-opti: 'fatrop'
   fatrop-qp: 'fatrop'
+  fatrop-qp-fast: 'fatrop'
   ipopt-accurate: 'ipopt'
   hpipm-speed-none: 'hpipm'
   hpipm-speed-partial: 'hpipm'
@@ -71,7 +73,17 @@ solver_opts:
   fatrop: {'print_level':5, 'tol': *tol}
   # constr_viol_tol: the QP algorithm's default primal-feasibility tolerance is 1e-8
   fatrop-opti: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'qp':True, 'max_iter':500}
-  fatrop-qp: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
+  # fatrop-qp / fatrop-qp-fast need Fatrop with fatrop-qp-fast-path.patch (unknown
+  # qp_* options make the solve fail). Both skip iterative refinement and the
+  # least-squares equality-multiplier init (the patch defaults); they differ only in
+  # how the path equalities are handled:
+  # fatrop-qp: exact stagewise elimination (generalized Riccati, delta_c = 0), no polish
+  fatrop-qp: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True,
+              'qp_delta_c_eq': 0.0, 'qp_polish': False}
+  # fatrop-qp-fast: patch defaults, i.e. equalities regularized with delta_c = 1e-8 and
+  # folded into the Hessian (standard Riccati), plus one exact polish iteration when
+  # the converged residual exceeds 1e-2 * min(tol, constr_viol_tol)
+  fatrop-qp-fast: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
   hpipm-speed-none: {'tolerance': *tol, 'max_iter':500}
   hpipm-speed-partial: {'tolerance': *tol, 'max_iter':500}
   hpipm-speed-full: {'tolerance': *tol, 'max_iter':500}
@@ -111,6 +123,7 @@ extra_casadi_opts:
   fatrop-opti: {'structure_detection':'auto'}
   fatrop: {'structure_detection':'auto'}
   fatrop-qp: {'structure_detection':'auto'}
+  fatrop-qp-fast: {'structure_detection':'auto'}
   daocp: {'structure_detection':'auto'}
   hpipm-speed: {'verbose':False}
   hpipm-balance: {'verbose':False}
@@ -237,6 +250,7 @@ warm_start_used:
   fatrop-opti: 'primal'
   fatrop: 'primal'
   fatrop-qp: 'primal'
+  fatrop-qp-fast: 'primal'
   osqp: 'primal+dual'
   qpoases: 'primal+dual'
   proxqp: 'primal+dual'

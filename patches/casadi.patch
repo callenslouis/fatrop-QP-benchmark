@@ -2212,10 +2212,19 @@ index 96899f184..30e669d7d 100644
  		// call solver
  	  d_ocp_qp_ipm_solve(&qp, &qp_sol, &myarg, &workspace);
 diff --git a/casadi/interfaces/osqp/osqp_interface.cpp b/casadi/interfaces/osqp/osqp_interface.cpp
-index d7c932897..3ef1234bc 100644
+index d7c932897..ab065d4aa 100644
 --- a/casadi/interfaces/osqp/osqp_interface.cpp
 +++ b/casadi/interfaces/osqp/osqp_interface.cpp
-@@ -597,6 +597,17 @@ namespace casadi {
+@@ -353,6 +353,8 @@ namespace casadi {
+     casadi_copy(m->work->solution->y+nx_, na_, res[CONIC_LAM_A]);
+     if (res[CONIC_COST]) *res[CONIC_COST] = m->work->info->obj_val;
+ 
++    // ADMM iterations (reported as -1 otherwise)
++    m->d_qp.iter_count = m->work->info->iter;
+     m->d_qp.success = m->work->info->status_val == OSQP_SOLVED;
+     if (m->d_qp.success) {
+       m->d_qp.unified_return_status = SOLVER_RET_SUCCESS;
+@@ -597,6 +599,17 @@ namespace casadi {
      Dict stats = Conic::get_stats(mem);
      auto m = static_cast<OsqpMemory*>(mem);
      stats["return_status"] = m->work->info->status;
@@ -2297,10 +2306,10 @@ index e17c62956..04196fde3 100644
      /// Constructor
      PiqpMemory();
 diff --git a/casadi/interfaces/proxqp/proxqp_interface.cpp b/casadi/interfaces/proxqp/proxqp_interface.cpp
-index 40ab3f7bf..bbf1d54dc 100644
+index 40ab3f7bf..5f2c53aa5 100644
 --- a/casadi/interfaces/proxqp/proxqp_interface.cpp
 +++ b/casadi/interfaces/proxqp/proxqp_interface.cpp
-@@ -326,12 +326,16 @@ namespace casadi {
+@@ -326,32 +326,44 @@ namespace casadi {
  
      if (sparse_backend) {
        m->sparse_solver = proxsuite::proxqp::sparse::QP<double, long long> (nx_, n_eq, n_ineq);
@@ -2317,8 +2326,11 @@ index 40ab3f7bf..bbf1d54dc 100644
  
        m->results_x = std::make_unique<Eigen::VectorXd>(m->sparse_solver.results.x);
        m->results_y = std::make_unique<Eigen::VectorXd>(m->sparse_solver.results.y);
-@@ -340,12 +344,16 @@ namespace casadi {
+       m->results_z = std::make_unique<Eigen::VectorXd>(m->sparse_solver.results.z);
+       m->objValue = m->sparse_solver.results.info.objValue;
        m->status = m->sparse_solver.results.info.status;
++      m->iter = m->sparse_solver.results.info.iter;
++      m->iter_ext = m->sparse_solver.results.info.iter_ext;
      } else {
        m->dense_solver = proxsuite::proxqp::dense::QP<double> (nx_, n_eq, n_ineq);
 +      m->dense_solver.settings.compute_timings = true;
@@ -2334,27 +2346,48 @@ index 40ab3f7bf..bbf1d54dc 100644
  
        m->results_x = std::make_unique<Eigen::VectorXd>(m->dense_solver.results.x);
        m->results_y = std::make_unique<Eigen::VectorXd>(m->dense_solver.results.y);
-@@ -427,6 +435,10 @@ namespace casadi {
+       m->results_z = std::make_unique<Eigen::VectorXd>(m->dense_solver.results.z);
+       m->objValue = m->dense_solver.results.info.objValue;
+       m->status = m->dense_solver.results.info.status;
++      m->iter = m->dense_solver.results.info.iter;
++      m->iter_ext = m->dense_solver.results.info.iter_ext;
+     }
+     m->fstats.at("solver").toc();
+ 
+@@ -394,6 +406,9 @@ namespace casadi {
+       *res[CONIC_COST] = m->objValue;
+     }
+ 
++    // Total (inner) iterations (reported as -1 otherwise); the outer proximal
++    // iterations are in the stats as proxqp.iter_ext
++    m->d_qp.iter_count = m->iter;
+     m->d_qp.success = m->status == QPSolverOutput::PROXQP_SOLVED;
+     if (m->d_qp.success) {
+       m->d_qp.unified_return_status = SOLVER_RET_SUCCESS;
+@@ -427,6 +442,11 @@ namespace casadi {
      }
  
      stats["return_status"] = ret_status;
 +    Dict proxqp_stats;
 +    proxqp_stats["setup_time"] = m->setup_time;
 +    proxqp_stats["solve_time"] = m->solve_time;
++    proxqp_stats["iter_ext"] = m->iter_ext;
 +    stats["proxqp"] = proxqp_stats;
      return stats;
    }
  
 diff --git a/casadi/interfaces/proxqp/proxqp_interface.hpp b/casadi/interfaces/proxqp/proxqp_interface.hpp
-index 5a29e7d49..82fb5057a 100644
+index 5a29e7d49..5f97f0103 100644
 --- a/casadi/interfaces/proxqp/proxqp_interface.hpp
 +++ b/casadi/interfaces/proxqp/proxqp_interface.hpp
-@@ -78,6 +78,8 @@ namespace casadi {
+@@ -78,6 +78,10 @@ namespace casadi {
      std::unique_ptr<Eigen::VectorXd> results_z;
      double objValue;
      proxsuite::proxqp::QPSolverOutput status;
 +    // ProxQP's own timers of the last solve [s]
 +    double setup_time = 0, solve_time = 0;
++    // ProxQP's iteration counts of the last solve: total (inner) and outer (proximal)
++    casadi_int iter = 0, iter_ext = 0;
  
      /// Constructor
      ProxqpMemory();
