@@ -135,7 +135,7 @@ def create_legend_figure(data, folder, textwidth_pt=TEXTWIDTH_PT, fontsize_pt=FO
 
 if __name__ == "__main__":
     script_folder = Path(__file__).parent
-    log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_results_warm.csv"
+    log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_results_fast_new.csv"
     figure_path = script_folder / ".." / "output-thesis"
     figure_path.mkdir(exist_ok=True)
     
@@ -143,7 +143,7 @@ if __name__ == "__main__":
     latexify()
     
     # discard full condensing and no condensing variants
-    data = data[~data['solver'].str.contains('full|none')]
+    data = data[~data['solver'].str.contains('full|partial')]
     print(data['solver'].unique())
     
     # obtain a legend figure

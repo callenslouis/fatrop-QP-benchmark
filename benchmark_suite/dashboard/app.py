@@ -8,7 +8,9 @@ benchmark_suite/logs/, switchable via a dropdown), lets the user
 pick the initial-guess mode ('zero' / 'warm'; everything shown covers
 that mode only), which solvers to include, filter problems by dimension ranges
 (N, nx, nu, ng_eq, ng_ineq), and renders a solver profile plot
-(cumulative % of problems solved vs. time or iteration count),
+(cumulative % of problems solved vs. time or iteration count; t_algorithm
+by default), in either the thesis style (plot_style_thesis.yaml, default) or
+the default style (plot_style.yaml),
 matching the style of benchmark_suite.post_processing.time_profile
 and iter_profile.
 """
@@ -20,9 +22,17 @@ import pandas as pd
 import streamlit as st
 
 from benchmark_suite.logging.logger import initial_guess_modes, read_log_csv
-from benchmark_suite.post_processing.plot_style import get_solver_styles, load_style_config
+from benchmark_suite.post_processing.plot_style import (
+    DEFAULT_CONFIG_PATH, get_solver_styles, line_kwargs, load_style_config,
+)
 
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
+
+# plot style name -> style config file (first entry is the default)
+STYLE_CONFIGS = {
+    "thesis": DEFAULT_CONFIG_PATH.with_name("plot_style_thesis.yaml"),
+    "default": DEFAULT_CONFIG_PATH,
+}
 
 # (derived column, display name) for the always-average dimension sliders
 AVG_DIM_FILTERS = [
@@ -152,9 +162,11 @@ def main():
     x_field = st.sidebar.selectbox(
         "X-axis field",
         options=["t_total", "t_solver_func_call", "t_algorithm", "t_func_eval", "nb_iter"],
-        index=1,
+        index=2,
     )
     x_unit = "[-]" if x_field == "nb_iter" else "[s]"
+
+    style_name = st.sidebar.radio("Plot style", options=list(STYLE_CONFIGS), index=0, horizontal=True)
 
     nb_problems = filtered['problem'].nunique()
     st.sidebar.caption(f"{nb_problems} problems match current filters")
@@ -164,17 +176,17 @@ def main():
         return
 
     fig, ax = plt.subplots(figsize=(10, 6))
-    style_config = load_style_config()
+    style_config = load_style_config(STYLE_CONFIGS[style_name])
     styles = get_solver_styles(filtered['solver'].unique(), config=style_config)
 
-    for solver_name, solver_df in filtered.groupby('solver'):
+    for index, (solver_name, solver_df) in enumerate(filtered.groupby('solver')):
         values = np.sort(solver_df.loc[solver_df['success'], x_field].dropna().values)
         if len(values) == 0:
             continue
         pct_solved = 100.0 * (np.arange(1, len(values) + 1)) / nb_problems
         style = styles.get(solver_name, {})
         ax.step(values, pct_solved, where='post', label=solver_name,
-                color=style.get('color'), linestyle=style.get('linestyle', 'solid'))
+                **line_kwargs(style, index))
 
     ax.set_xscale('log')
     ax.set_xlabel(f'{x_field} {x_unit}')
