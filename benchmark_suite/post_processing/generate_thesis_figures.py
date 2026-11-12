@@ -34,6 +34,9 @@ TEXTWIDTH_IN = TEXTWIDTH_PT * PT_TO_IN
 # saved at exactly the size it takes up in the document, so include it unscaled
 # (\includegraphics{...} or width=\linewidth in a subfigure of the width below) to keep this size.
 FONTSIZE_PT = 8.0
+# PNG resolution: the panels are small (~2.3in wide), so 600dpi keeps the thin lines sharp.
+# The PDFs are vector graphics and are sharp at any zoom: prefer them in LaTeX.
+PNG_DPI = 600
 
 # panel widths as a fraction of \linewidth = the subfigure widths in LaTeX, e.g.
 # \begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{time_profile_zero_all}\end{subfigure}\hfill
@@ -110,66 +113,81 @@ def save_panel(fig, path_without_ext, figsize):
                 or box.x1 > fig.bbox.x1 + 0.5 or box.y1 > fig.bbox.y1 + 0.5):
             print(f"WARNING: {path_without_ext}: '{text.get_text()}' is cut off at the figure border")
     fig.savefig(f"{path_without_ext}.pdf")
-    fig.savefig(f"{path_without_ext}.png", dpi=300)
+    fig.savefig(f"{path_without_ext}.png", dpi=PNG_DPI)
     plt.close(fig)
  
 def load_log(path_str):
     return read_log_csv(path_str)
 
-def compare_fatrop_and_fatrop_qp(df):
-    """One row per problem on which both fatrop and fatrop-qp succeeded (and the reference
-    solve), with the relative differences of fatrop-qp to fatrop (the reference) in t_algorithm
-    and nb_iter: rel_t_algorithm and rel_nb_iter. df must hold a single initial-guess mode."""
+# the Fatrop-QP variants that are compared to Fatrop (the reference)
+FATROP_QP_VARIANTS = ['fatrop-qp', 'fatrop-qp-fast']
+
+
+def compare_to_fatrop(df, variants=FATROP_QP_VARIANTS):
+    """One row per problem on which fatrop and all variants succeeded (and the reference solve),
+    so that all variants are compared on the same problems. Columns t_algorithm_<solver> and
+    nb_iter_<solver> for fatrop and every variant, and per variant the relative differences
+    to fatrop (the reference) rel_t_algorithm_<variant> and rel_nb_iter_<variant>.
+    df must hold a single initial-guess mode."""
     df_ok = df[df['success'] & df['ref_success']]
-
-    df_fatrop = df_ok[df_ok['solver'] == 'fatrop']
-    df_fatrop_qp = df_ok[df_ok['solver'] == 'fatrop-qp']
-
-    # inner merge: only problems where both solvers succeeded
-    df_compare = pd.merge(df_fatrop, df_fatrop_qp, on='problem', suffixes=('_fatrop', '_fatrop_qp'))
-    df_compare['rel_t_algorithm'] = (df_compare['t_algorithm_fatrop_qp'] - df_compare['t_algorithm_fatrop']) / df_compare['t_algorithm_fatrop']
-    df_compare['rel_nb_iter'] = (df_compare['nb_iter_fatrop_qp'] - df_compare['nb_iter_fatrop']) / df_compare['nb_iter_fatrop']
+    df_compare = None
+    for solver in ['fatrop'] + list(variants):
+        df_solver = df_ok.loc[df_ok['solver'] == solver, ['problem', 't_algorithm', 'nb_iter']]
+        df_solver = df_solver.rename(columns={'t_algorithm': f't_algorithm_{solver}',
+                                              'nb_iter': f'nb_iter_{solver}'})
+        # inner merge: only problems where all solvers succeeded
+        df_compare = df_solver if df_compare is None else pd.merge(df_compare, df_solver, on='problem')
+    for variant in variants:
+        for field in ['t_algorithm', 'nb_iter']:
+            df_compare[f'rel_{field}_{variant}'] = \
+                (df_compare[f'{field}_{variant}'] - df_compare[f'{field}_fatrop']) / df_compare[f'{field}_fatrop']
     return df_compare
 
 
-def plot_compare_fatrop_and_fatrop_qp(df, folder, mode):
-    # compare relative t_algorithm and nb_iter of fatrop and fatrop-qp for problems where both succeeded,
-    # within one initial-guess mode (df must hold a single mode)
-    df_compare = compare_fatrop_and_fatrop_qp(df)
+def plot_compare_fatrop_and_fatrop_qp(df, folder, mode, variants=FATROP_QP_VARIANTS):
+    # compare relative t_algorithm and nb_iter of the fatrop-qp variants to fatrop on the problems
+    # where all succeeded, within one initial-guess mode (df must hold a single mode)
+    df_compare = compare_to_fatrop(df, variants)
 
-    # make plots: one histogram of the relative differences (in %) per metric
-    color = get_solver_styles(['fatrop'], config=STYLE_CONFIG)['fatrop']['color']
+    # one histogram of the relative differences (in %) per metric, the variants on top of each other
+    styles = get_solver_styles(variants, config=STYLE_CONFIG)
     x_lim = (-100, 150)  # rel. difference is >= -100 %, clip the long right tail for readability
     bin_width = 5
     # bin edges offset by half a bin so that a bar is centered on 0 (equal performance)
     bins = np.arange(x_lim[0] - bin_width / 2, x_lim[1] + bin_width, bin_width)
-    metrics = [('rel_t_algorithm', '$(t_\\mathrm{fatrop\\textrm{-}qp} - t_\\mathrm{fatrop}) / t_\\mathrm{fatrop}$ [\\%]'),
-               ('rel_nb_iter', '$(n_\\mathrm{fatrop\\textrm{-}qp} - n_\\mathrm{fatrop}) / n_\\mathrm{fatrop}$ [\\%]')]
+    metrics = [('rel_t_algorithm', '$(t - t_\\mathrm{fatrop}) / t_\\mathrm{fatrop}$ [\\%]'),
+               ('rel_nb_iter', '$(n - n_\\mathrm{fatrop}) / n_\\mathrm{fatrop}$ [\\%]')]
 
-    print(f"fatrop-qp vs fatrop (reference), {mode} initial guess, {len(df_compare)} problems where both succeeded:")
+    print(f"\n{' and '.join(variants)} vs fatrop (reference), {mode} initial guess, "
+          f"{len(df_compare)} problems where all succeeded:")
     for field, xlabel in metrics:
-        values = 100 * df_compare[field].values
-        print(f"  {field}: median {np.median(values):.1f} %, mean {np.mean(values):.1f} %, "
-              f"min {np.min(values):.1f} %, max {np.max(values):.1f} %, "
-              f"< 0: {np.sum(values < 0)}, = 0: {np.sum(values == 0)}, > 0: {np.sum(values > 0)}, "
-              f"> {x_lim[1]} % (clipped): {np.sum(values > x_lim[1])}")
-
         fig, ax = plt.subplots(figsize=COMPARE_FIGSIZE)
-        ax.hist(np.clip(values, *x_lim), bins=bins, color=color, alpha=0.8, edgecolor='white', linewidth=0.3)
+        for variant in variants:
+            values = 100 * df_compare[f'{field}_{variant}'].values
+            print(f"  {variant} {field}: median {np.median(values):.1f} %, mean {np.mean(values):.1f} %, "
+                  f"min {np.min(values):.1f} %, max {np.max(values):.1f} %, "
+                  f"< 0: {np.sum(values < 0)}, = 0: {np.sum(values == 0)}, > 0: {np.sum(values > 0)}, "
+                  f"> {x_lim[1]} % (clipped): {np.sum(values > x_lim[1])}")
+            color = styles[variant]['color']
+            clipped = np.clip(values, *x_lim)
+            # light fill + outline: overlapping bars stay readable
+            ax.hist(clipped, bins=bins, color=color, alpha=0.3, linewidth=0)
+            ax.hist(clipped, bins=bins, histtype='step', color=color, linewidth=0.8, label=variant)
         ax.axvline(0, color='black', linewidth=0.6)
         ax.set_xlim(bins[0], bins[-1])
         ax.set_xlabel(xlabel)
         ax.set_ylabel('number of problems')
         ax.grid(True, axis='y', alpha=0.3)
-        # ax.set_title(f'{mode} initial guess')
+        ax.legend(loc='upper right', frameon=False, handlelength=1.2, handletextpad=0.4)
         save_panel(fig, f'{folder}/fatrop_vs_fatrop_qp_{field}_{mode}', COMPARE_FIGSIZE)
 
-    # for the case where both solvers succeeded and have the same number of iterations, count how many iterations there were. For each number of iterations, print a count of how many times both solvers had that number of iterations at the same problem. This is useful to see if there are any patterns in the number of iterations where both solvers succeed. Also show percentage
-    df_same_iter = df_compare[df_compare['nb_iter_fatrop'] == df_compare['nb_iter_fatrop_qp']]
-    iter_counts = df_same_iter['nb_iter_fatrop'].value_counts().sort_index()
-    print("Number of problems where both solvers succeeded and had the same number of iterations:")
-    for nb_iter, count in iter_counts.items():
-        print(f"  {nb_iter} iterations: {count} problems ({count / len(df_same_iter) * 100:.1f} %)")
+    # number of iterations on the problems where a variant needs as many iterations as fatrop
+    for variant in variants:
+        df_same_iter = df_compare[df_compare['nb_iter_fatrop'] == df_compare[f'nb_iter_{variant}']]
+        iter_counts = df_same_iter['nb_iter_fatrop'].value_counts().sort_index()
+        print(f"Problems where {variant} and fatrop have the same number of iterations:")
+        for nb_iter, count in iter_counts.items():
+            print(f"  {nb_iter} iterations: {count} problems ({count / len(df_same_iter) * 100:.1f} %)")
 
     return df_compare
 
@@ -194,33 +212,45 @@ def print_thesis_statistics(data, mode='zero'):
     print(f"\n===== thesis statistics: {mode} initial guess =====")
 
     print("Fastest solver (smallest t_algorithm = time performance profile at tau = 1), share of problems:")
-    for solver in ['daocp', 'hpipm-speed', 'fatrop-qp']:
+    for solver in ['daocp', 'hpipm-speed'] + FATROP_QP_VARIANTS:
         print(f"  {solver} fastest, all problems: {_fastest_share(df, solver)}")
     print(f"  piqp fastest, small problems: {_fastest_share(SUBSETS['small'](df), 'piqp')}")
-    for solver in ['daocp', 'hpipm-speed', 'fatrop-qp']:
+    for solver in ['daocp', 'hpipm-speed'] + FATROP_QP_VARIANTS:
         print(f"  {solver} fastest, no ineq: {_fastest_share(SUBSETS['no_ineq'](df), solver)}, "
               f"many ineq: {_fastest_share(SUBSETS['many_ineq'](df), solver)}")
 
-    # fatrop-qp vs fatrop, on the problems where both succeeded
-    comp_no_ineq = compare_fatrop_and_fatrop_qp(SUBSETS['no_ineq'](df))
-    nb_more_iter = int((comp_no_ineq['nb_iter_fatrop_qp'] > comp_no_ineq['nb_iter_fatrop']).sum())
-    print(f"  fatrop-qp needs more iterations than fatrop, no ineq (both succeeded): "
-          f"{_share(nb_more_iter, len(comp_no_ineq))}")
+    # fatrop-qp variants vs fatrop, on the problems where fatrop and all variants succeeded
+    comp_no_ineq = compare_to_fatrop(SUBSETS['no_ineq'](df))
+    comp = compare_to_fatrop(df)
+    for variant in FATROP_QP_VARIANTS:
+        nb_more_iter = int((comp_no_ineq[f'nb_iter_{variant}'] > comp_no_ineq['nb_iter_fatrop']).sum())
+        print(f"  {variant} needs more iterations than fatrop, no ineq (all succeeded): "
+              f"{_share(nb_more_iter, len(comp_no_ineq))}")
 
-    comp = compare_fatrop_and_fatrop_qp(df)
-    n_f, n_qp = comp['nb_iter_fatrop'], comp['nb_iter_fatrop_qp']
-    print(f"Fatrop-QP vs Fatrop, all problems, {len(comp)} problems where both succeeded:")
-    print(f"  median reduction in t_algorithm, (t_fatrop - t_fatrop-qp) / t_fatrop: "
-          f"{-100 * comp['rel_t_algorithm'].median():.1f} %")
-    print(f"  fatrop-qp slower than fatrop: {_share(int((comp['rel_t_algorithm'] > 0).sum()), len(comp))}")
-    print(f"  median reduction in nb_iter, (n_fatrop - n_fatrop-qp) / n_fatrop: "
-          f"{-100 * comp['rel_nb_iter'].median():.1f} %")
-    same = n_f == n_qp
-    print(f"  same iteration count: {_share(int(same.sum()), len(comp))}")
-    print(f"  of those, both 1 iteration: {_share(int((same & (n_f == 1)).sum()), int(same.sum()))}")
-    double = n_qp == 2 * n_f  # relative iteration count +100 %
-    print(f"  of the problems with +100 % iterations, fatrop 1 and fatrop-qp 2: "
-          f"{_share(int((double & (n_f == 1)).sum()), int(double.sum()))}")
+    print(f"Fatrop-QP variants vs Fatrop, all problems, {len(comp)} problems where all succeeded:")
+    n_f = comp['nb_iter_fatrop']
+    for variant in FATROP_QP_VARIANTS:
+        n_qp = comp[f'nb_iter_{variant}']
+        rel_t, rel_n = comp[f'rel_t_algorithm_{variant}'], comp[f'rel_nb_iter_{variant}']
+        print(f"  {variant}:")
+        print(f"    median reduction in t_algorithm, (t_fatrop - t_{variant}) / t_fatrop: "
+              f"{-100 * rel_t.median():.1f} %")
+        print(f"    {variant} slower than fatrop: {_share(int((rel_t > 0).sum()), len(comp))}")
+        print(f"    median reduction in nb_iter, (n_fatrop - n_{variant}) / n_fatrop: "
+              f"{-100 * rel_n.median():.1f} %")
+        same = n_f == n_qp
+        print(f"    same iteration count: {_share(int(same.sum()), len(comp))}")
+        print(f"    of those, both 1 iteration: {_share(int((same & (n_f == 1)).sum()), int(same.sum()))}")
+        double = n_qp == 2 * n_f  # relative iteration count +100 %
+        print(f"    of the problems with +100 % iterations, fatrop 1 and {variant} 2: "
+              f"{_share(int((double & (n_f == 1)).sum()), int(double.sum()))}")
+    # the two variants against each other
+    if len(FATROP_QP_VARIANTS) == 2:
+        a, b = FATROP_QP_VARIANTS
+        rel_t_ab = (comp[f't_algorithm_{b}'] - comp[f't_algorithm_{a}']) / comp[f't_algorithm_{a}']
+        print(f"  {b} vs {a}: median reduction in t_algorithm, (t_{a} - t_{b}) / t_{a}: "
+              f"{-100 * rel_t_ab.median():.1f} %, {b} slower: {_share(int((rel_t_ab > 0).sum()), len(comp))}, "
+              f"same iteration count: {_share(int((comp[f'nb_iter_{a}'] == comp[f'nb_iter_{b}']).sum()), len(comp))}")
 
 
 # 'performance': Dolan-More performance profiles (ratio to the best solver per problem);
@@ -292,7 +322,7 @@ def create_legend_figure(data, folder, figsize=PROFILE_FIGSIZE, fontsize_pt=FONT
         print("legend: does not fit in a profile panel, even at the smallest font size")
     print(f"legend: {ncol} column(s), {fs:g}pt font")
     fig.savefig(f"{folder}/legend.pdf")
-    fig.savefig(f"{folder}/legend.png", dpi=300)
+    fig.savefig(f"{folder}/legend.png", dpi=PNG_DPI)
     plt.close(fig)
 
 if __name__ == "__main__":
@@ -307,9 +337,6 @@ if __name__ == "__main__":
     
     # discard full condensing and no condensing variants
     data = data[~data['solver'].str.contains('full|partial')]
-    # show fatrop-qp-fast as fatrop-qp, ignoring the original fatrop-qp
-    data = data[data['solver'] != 'fatrop-qp']
-    data.loc[data['solver'] == 'fatrop-qp-fast', 'solver'] = 'fatrop-qp'
     # hpipm-<mode>-none -> hpipm-<mode>
     data['solver'] = data['solver'].str.replace(r'^(hpipm-\w+)-none$', r'\1', regex=True)
     print(data['solver'].unique())
