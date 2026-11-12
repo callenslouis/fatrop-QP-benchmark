@@ -16,7 +16,6 @@ docker run -it \
     -v .:/fatrop-QP-benchmark \
     --name fatrop_qp_container \
     --env="DISPLAY=$DISPLAY" \
-    --env="QT_X11_NO_MITSHM=1" \
     --net=host \
     --privileged \
     fatrop_qp_image \

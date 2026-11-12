@@ -15,6 +15,12 @@
 #   always  - always pull IMAGE from the registry
 #   missing - pull IMAGE only if not present locally, build if the pull fails
 #   never   - use the local IMAGE only
+#
+#
+#
+# from scratch:
+#  docker compose build --no-cache fatrop
+#  docker compose run --rm fatrop
 
 services:
   fatrop:
