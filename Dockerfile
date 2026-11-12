@@ -28,6 +28,9 @@ RUN pip3 install "swig>=4.3" && swig -version
 
 # Build and install BLASFEO
 RUN git clone https://github.com/giaf/blasfeo.git
+# pin: BLASFEO PR #220 (2026-10-12) changed {row,col}pe(i) to (kmax, ipiv, n, sA, ai, aj),
+# which breaks Fatrop's blasfeo_wrapper.hpp. fb5fcde6 is the last master commit with the old API.
+RUN cd blasfeo && git checkout fb5fcde6d16e4ccb1d9ff984ef3678eba67812b9
 RUN mkdir blasfeo/build && cd blasfeo/build && \
     cmake .. \
     -DTARGET=X64_AUTOMATIC \

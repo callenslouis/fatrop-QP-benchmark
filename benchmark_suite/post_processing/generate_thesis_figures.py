@@ -87,29 +87,53 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder, mode):
     return df_compare
 
 
-def plot(data, file_name_appendix, folder):
+# 'performance': Dolan-More performance profiles (ratio to the best solver per problem);
+# 'absolute': % of problems solved against the absolute solve time / iteration count.
+# Both write the same file names (time_profile_*, iter_profile_*).
+# Iterations stay absolute: an iteration costs very different amounts in an interior-point,
+# active-set or ADMM solver, so ratios of iteration counts across solvers are not meaningful.
+TIME_PROFILE = 'performance'
+ITER_PROFILE = 'absolute'
+
+# per profile: x-axis label and limits of the time and iteration profiles. The
+# performance-ratio limits are shared by all subsets and modes so that the figures
+# can be compared; the largest ratios in the full log are ~5e2.
+PROFILE_AXES = {
+    'performance': {
+        'time': dict(xlabel='performance ratio $\\tau$ [-]', xlim=(1, 1e3)),
+        # iteration ratios are (n_iter + 1) / (min_s n_iter + 1): mention in the caption
+        'iter': dict(xlabel='performance ratio $\\tau$ [-]', xlim=(1, 1e3)),
+    },
+    'absolute': {
+        'time': dict(xlabel='$t_\\mathrm{solve}$ [s]', xlim=(2*1e-5, 3*1e0)),
+        'iter': dict(xlabel='number of iterations', xlim=(0.8, 8*1e2)),
+    },
+}
+
+
+def plot(data, file_name_appendix, folder, time_profile=TIME_PROFILE, iter_profile=ITER_PROFILE):
     # one figure per initial-guess mode
     plot_per_mode(plot_time_profile_from_df, data, 'time_profile', use_df=True,
+                  profile=time_profile,
                   time_field='t_algorithm',
                   show=False, save=True,
                   no_legend=True,
-                  xlabel='$t_\mathrm{solve}$ [s]',
                   ylabel='problems solved [\\%]',
                   file_name_appendix=file_name_appendix,
                   output_folder=folder,
                   style_config=STYLE_CONFIG,
                   title=False,
-                  xlim=(2*1e-5, 3*1e0))
+                  **PROFILE_AXES[time_profile]['time'])
     plot_per_mode(plot_iter_profile_from_df, data, 'iter_profile', use_df=True,
+                  profile=iter_profile,
                   show=False, save=True,
                   no_legend=True,
-                  xlabel='$t_\mathrm{solve}$ [s]',
                   ylabel='problems solved [\\%]',
                   file_name_appendix=file_name_appendix,
                   output_folder=folder,
                   style_config=STYLE_CONFIG,
                   title=False,
-                  xlim=(0.8, 8*1e2))
+                  **PROFILE_AXES[iter_profile]['iter'])
     
 def create_legend_figure(data, folder, textwidth_pt=TEXTWIDTH_PT, fontsize_pt=FONTSIZE_PT):
     # legend as wide (= as few rows) as fits in \textwidth, with text at the LaTeX font size;
@@ -144,6 +168,11 @@ if __name__ == "__main__":
     
     # discard full condensing and no condensing variants
     data = data[~data['solver'].str.contains('full|partial')]
+    # show fatrop-qp-fast as fatrop-qp, ignoring the original fatrop-qp
+    data = data[data['solver'] != 'fatrop-qp']
+    data.loc[data['solver'] == 'fatrop-qp-fast', 'solver'] = 'fatrop-qp'
+    # hpipm-<mode>-none -> hpipm-<mode>
+    data['solver'] = data['solver'].str.replace(r'^(hpipm-\w+)-none$', r'\1', regex=True)
     print(data['solver'].unique())
     
     # obtain a legend figure

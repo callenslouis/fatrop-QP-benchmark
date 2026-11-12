@@ -3,12 +3,23 @@ import matplotlib.pyplot as plt
 from datetime import datetime
 
 from benchmark_suite.post_processing.plot_style import get_solver_styles, line_kwargs, load_style_config
+from benchmark_suite.post_processing.performance_profile import check_profile, draw_performance_profile
 
 def plot_iter_profile_from_df(df, **kwargs):
-    """Plot, for each solver, the percentage of problems solved within a given
-    number of iterations.
+    """Plot an iteration-count profile per solver. `profile` selects which:
 
-    Same construction as `plot_time_profile`, but with the iteration count
+    - 'performance' (default): Dolan-More performance profile of the iteration
+      count, the percentage of problems solved within a factor tau of the solver
+      with the fewest iterations on that problem, against tau (see
+      performance_profile.py). The ratio is (n + shift) / (min n + shift) with
+      shift=1 by default, since warm-started active-set solvers (daocp) often
+      need 0 iterations.
+    - 'absolute': the percentage of problems solved within a given number of
+      iterations, against the iteration count.
+
+    The figure is saved as iter_profile_<file_name_appendix>.png for both.
+
+    For 'absolute': same construction as `plot_time_profile`, but with the iteration count
     (`nb_iter`) on the x-axis instead of solve time. Only problems with a
     successful return status are counted as solved, and solvers with no
     iteration data (all-NaN `nb_iter`) are skipped.
@@ -24,6 +35,8 @@ def plot_iter_profile_from_df(df, **kwargs):
     show = kwargs.get('show', True)
     save = kwargs.get('save', True)
     style_config = kwargs.get('style_config', None)
+    profile = kwargs.get('profile', 'performance')
+    check_profile(profile)
 
     nb_problems = df['problem'].nunique()
 
@@ -39,18 +52,27 @@ def plot_iter_profile_from_df(df, **kwargs):
         style_config = load_style_config()
     styles = get_solver_styles(df['solver'].unique(), config=style_config)
 
-    for index, (solver_name, solver_df) in enumerate(df.groupby('solver')):
-        iters = np.sort(solver_df.loc[solver_df['success'], iter_field].dropna().values)
-        if len(iters) == 0:
-            continue
-        pct_solved = 100.0 * (np.arange(1, len(iters) + 1)) / nb_problems
-        style = styles.get(solver_name, {})
-        # repeat the last value out to the max iter count so unsolved problems flatten the curve
-        ax.step(iters, pct_solved, where='post', label=solver_name,
-                **line_kwargs(style, index))
+    if profile == 'performance':
+        xlim = kwargs.get('xlim')
+        draw_performance_profile(ax, df, iter_field, styles, shift=kwargs.get('shift', 1.0),
+                                 tau_max=xlim[1] if xlim is not None else None)
+        default_xlabel = f'performance ratio ({iter_field}) [-]'
+    else:
+        default_xlabel = f'{iter_field} [-]'
+        for index, (solver_name, solver_df) in enumerate(df.groupby('solver')):
+            iters = np.sort(solver_df.loc[solver_df['success'], iter_field].dropna().values)
+            if len(iters) == 0:
+                continue
+            pct_solved = 100.0 * (np.arange(1, len(iters) + 1)) / nb_problems
+            style = styles.get(solver_name, {})
+            # repeat the last value out to the max iter count so unsolved problems flatten the curve
+            ax.step(iters, pct_solved, where='post', label=solver_name,
+                    **line_kwargs(style, index))
 
     ax.set_xscale('log')
-    ax.set_xlabel(kwargs.get('xlabel', f'{iter_field} [-]'))
+    if kwargs.get('xlim') is not None:
+        ax.set_xlim(kwargs['xlim'])
+    ax.set_xlabel(kwargs.get('xlabel', default_xlabel))
     ax.set_ylabel(kwargs.get('ylabel', 'problems solved [%]'))
     ax.set_ylim(0, 100)
     # ax.set_title('Solver iteration profile')
