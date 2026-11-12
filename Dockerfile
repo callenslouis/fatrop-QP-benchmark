@@ -137,7 +137,7 @@ RUN cmake ..  \
     -DCMAKE_BUILD_TYPE=Release
 
 # Install
-RUN make
+RUN make -j40
 RUN make install -j$(nproc)
 
 # Set LD_LIBRARY_PATH so CasADi plugins can be found at runtime
@@ -181,4 +181,4 @@ WORKDIR /
 RUN pip install matplotlib numpy scipy pyyaml pandas zstandard tqdm streamlit
 
 # latex - only for nice figures
-RUN apt-get update && apt-get install -y texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra dvipng cm-super
+# RUN apt-get update && apt-get install -y texlive-latex-base texlive-latex-extra texlive-fonts-recommended texlive-fonts-extra dvipng cm-super

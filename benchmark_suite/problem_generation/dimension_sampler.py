@@ -108,7 +108,7 @@ class DimensionSampler():
             self.nu[self.N] = 0
             
             max_ng_eq = np.minimum(np.array([self.config['upper_bounds']['ng_eq']]*(self.N+1)),
-                                    0*self.nx + self.nu)
+                                    self.nx + self.nu)
             self.ng_eq = self._randint_safe([self.config['lower_bounds']['ng_eq']]*(self.N+1),
                                             max_ng_eq)
             self.ng_ineq = self._randint_safe([self.config['lower_bounds']['ng_ineq']]*(self.N+1), 
