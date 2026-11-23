@@ -91,6 +91,17 @@ class Scenario:
         """OcpQpData of MPC step `step`."""
         raise NotImplementedError
 
+    def structure_data(self):
+        """Pattern QP(s) (OcpQpData or a list of them) that fix the structure of
+        a ParametricOcpQp: their union sparsity must cover the matrices of every
+        step, and a bound must be finite in a pattern if it is ever finite.
+        Default: the QP of step 0 (enough if only vectors / x0 change). Leaves
+        the scenario reset."""
+        self.reset()
+        data = self.qp_data(0)
+        self.reset()
+        return data
+
     def advance(self, step, x_traj, u_traj):
         """Apply the solution (x[0..N], u[0..N-1]) of step `step` to the plant.
         No-op for open-loop scenarios."""

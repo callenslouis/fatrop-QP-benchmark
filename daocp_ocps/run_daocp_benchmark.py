@@ -1,33 +1,62 @@
 """
-Benchmark the QP solvers of benchmark_suite on the DAOCP example OCPs.
+MPC benchmark of the benchmark_suite QP solvers on the DAOCP example OCPs.
 
-Every MPC step of a scenario is one OCP-QP, solved by all solvers of the
-SolverSuite (same solvers, options and initial-guess modes as
-run_parallel_benchmark.py) and logged with the Logger. Closed-loop scenarios
-(atlas, quadrotor, go2) apply the first control of the reference solver's cold
-solution to their plant, like hanging_chain_mpc.py (the reference solver is
-added if it is not in --solvers). If the reference solve fails, or a step
-raises an exception, that scenario stops early and the next one starts; the
-results so far are always saved, also on Ctrl-C.
+Per scenario, every solver runs its own full MPC loop:
+  - the solver is built once for the scenario's fixed QP structure
+    (ParametricOcpQp: all QP data are parameters) and re-solved with the data of
+    every step, nothing is rebuilt inside the loop
+  - step 0 is a cold solve (zero initial guess, 'zero' options of
+    solver_meta.yaml); every later step is warm-started from the solver's own
+    solution of the previous step, shifted by one stage (primal and duals, see
+    ParametricOcpQp.shifted_warm_start), with the 'warm' options (and the
+    MPC_WARM_START_OPTS overrides below)
+  - closed-loop scenarios (atlas, quadrotor, go2) apply the first control of
+    the solver's own solution to the plant, so every solver drives its own
+    trajectory; open-loop ones (quadruped_arm) see the same QPs for all solvers
+  - accuracy (rel_err_norm, rel_obj_diff) is measured against the reference
+    solver (--reference) on the same QP: built once as well, warm-started from
+    its previous reference solution along the solver's trajectory, with a cold
+    retry if that fails
+  - a solver's loop stops early if it returns no (finite) solution, or the
+    plant state becomes non-finite
+
+Parallel: every (scenario, solver) loop is a task that runs in its own process
+(its own problem, solver and reference instances, no shared native state), at
+most --jobs at a time, each pinned to its own physical core (one logical CPU
+per core, so no two tasks share a hyperthread pair). The solve times are
+measured with the other tasks running: all solvers see the same machine load,
+but absolute times can differ from a quiet machine (--jobs 1 for that). A task
+that crashes loses only its own results; on Ctrl-C the running tasks stop and
+everything solved so far is saved.
+
+Records: initial_guess 'zero' (step 0) / 'warm' (later steps), 'problem' =
+'mpc_step' (the same index for all solvers), extra columns 'scenario',
+'mpc_step', 'warm_start_type' ('none' / 'shifted') and 't_setup' (build time of
+the solver instance used, s).
 
 Logs:    daocp_ocps/logs/<scenario>_<timestamp>_<pid>.csv (+ _summary.txt), and
-         combined_<timestamp>_<pid>.csv over all scenarios; the records get the
-         extra columns 'scenario' and 'mpc_step'
-Figures: daocp_ocps/output/<scenario>_<plot>_<mode>_<timestamp>_<pid>.png
+         combined_<timestamp>_<pid>.csv over all scenarios
+Figures: daocp_ocps/output/<scenario>_<plot>_warm_<timestamp>_<pid>.png
+Trajectories (unless --no-trajectories, for animate_solutions.py):
+         daocp_ocps/logs/trajectories_<timestamp>_<pid>/<scenario>__<solver>.npz
+         per MPC step: the plant state x0, the solution vector w (float32, in
+         ParametricOcpQp order, NaN if none) and the success flag
 
 Run from fatrop-QP-benchmark (inside the container), e.g.
-    python daocp_ocps/run_daocp_benchmark.py                        # everything
-    python daocp_ocps/run_daocp_benchmark.py --problems atlas --steps 2
+    python3 daocp_ocps/run_daocp_benchmark.py                        # everything
+    python3 daocp_ocps/run_daocp_benchmark.py --problems atlas --steps 20
 """
 
 import argparse
 import os
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
-# before numpy / matplotlib are imported (see run_parallel_benchmark.py)
+# before numpy / matplotlib are imported (see run_parallel_benchmark.py); the
+# worker processes inherit them
 for _var in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_var, '1')
 os.environ.setdefault('MPLBACKEND', 'Agg')  # figures are saved, not shown
@@ -35,20 +64,58 @@ os.environ.setdefault('MPLBACKEND', 'Agg')  # figures are saved, not shown
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # fatrop-QP-benchmark: benchmark_suite, daocp_ocps
 
+import contextlib
+import multiprocessing
+import queue as queue_module
+import signal
+
 import matplotlib.pyplot as plt
+import numpy as np
+import yaml
 from tqdm import tqdm
 
-from benchmark_suite import (Logger, SolverSuite, plot_iter_profile, plot_per_mode,
-                             plot_rel_error_distribution, plot_time_profile)
-from daocp_ocps.ocp_qp_generator import OcpQpGenerator
+from benchmark_suite import (Logger, plot_iter_profile, plot_per_mode, plot_rel_error_distribution,
+                             plot_time_profile)
+from benchmark_suite.problem_solving.solver_suite import suppress_output
+from benchmark_suite.problem_solving.warm_start import WarmStart
+from daocp_ocps.mpc_solvers import make_mpc_solver
+from daocp_ocps.parametric_ocp_qp import ParametricOcpQp
 from daocp_ocps.problems import PROBLEMS
 
 # the solvers of run_parallel_benchmark.py (plus the hpipm-*-none variants)
 DEFAULT_SOLVERS = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'fatrop-qp-fast',
                    'proxqp', 'osqp', 'piqp', 'daocp']
+HPIPM_SOLVERS = ['hpipm-speed-none', 'hpipm-robust-none', 'hpipm-balance-none']
 REFERENCE_SOLVER = 'ipopt-accurate'
+# MPC overrides of solver_meta.yaml's warm_start_opts. The hpipm floors there
+# (lam0_min = t0_min = 1e-6) suit the perturbed-reference warm start of
+# SolverSuite, which is close to optimal. The shifted MPC warm start is not
+# (duplicated last stage, bounds that change between steps): with 1e-6, HPIPM
+# failed (MINSTEP) at 22-29 of 40 go2 steps and then kept failing; 1e-3
+# solved every step of all four scenarios (1e-2 too, with more iterations;
+# warm_start 1, primal only, needs 13-15 instead of ~4 iterations on atlas)
+MPC_WARM_START_OPTS = {name: {'lam0_min': 1.0e-3, 't0_min': 1.0e-3}
+                       for name in [f'hpipm-{m}-{c}' for m in ('speed', 'robust', 'balance')
+                                    for c in ('none', 'partial', 'full')]}
+META_PATH = HERE.parent / 'benchmark_suite' / 'problem_solving' / 'solver_meta.yaml'
 LOG_DIR = HERE / 'logs'
 OUTPUT_DIR = HERE / 'output'
+
+
+def physical_cpus():
+    """One logical CPU per physical core (package, core) of this process's
+    affinity, in CPU order."""
+    out, seen = [], set()
+    for cpu in sorted(os.sched_getaffinity(0)):
+        topo = Path(f'/sys/devices/system/cpu/cpu{cpu}/topology')
+        try:
+            key = ((topo / 'physical_package_id').read_text().strip(), (topo / 'core_id').read_text().strip())
+        except OSError:
+            key = ('cpu', cpu)
+        if key not in seen:
+            seen.add(key)
+            out.append(cpu)
+    return out
 
 
 def parse_args():
@@ -56,60 +123,365 @@ def parse_args():
     p.add_argument('--problems', nargs='+', choices=list(PROBLEMS), default=list(PROBLEMS),
                    help='scenarios to run (default: all)')
     p.add_argument('--steps', type=int, default=None,
-                   help="MPC steps (QPs) per scenario (default: each scenario's upstream value)")
+                   help="MPC steps (QPs) per scenario and solver (default: each scenario's upstream value)")
     p.add_argument('--horizon', type=int, default=None,
                    help="override the horizon N of every scenario (default: the upstream N)")
     p.add_argument('--solvers', nargs='+', default=DEFAULT_SOLVERS, help='solvers (solver_meta.yaml names)')
-    p.add_argument('--no-hpipm', action='store_true', help='do not add the hpipm-{speed,robust,balance}-none solvers')
-    p.add_argument('--initial-guesses', nargs='+', choices=['zero', 'warm'], default=['zero', 'warm'])
+    p.add_argument('--no-hpipm', action='store_true', help=f'do not add {", ".join(HPIPM_SOLVERS)}')
+    p.add_argument('--reference', default=REFERENCE_SOLVER, help='reference solver for the accuracy columns')
+    p.add_argument('--jobs', type=int, default=None,
+                   help='tasks (scenario, solver loops) running at the same time '
+                        '(default: the number of physical cores available)')
+    p.add_argument('--no-pin', action='store_true', help='do not pin the tasks to cores')
     p.add_argument('--inf-bound', type=float, default=None,
                    help='clamp infinite bounds to +-INF_BOUND (default: keep inf)')
     p.add_argument('--no-plots', action='store_true', help='only save the logs')
+    p.add_argument('--no-trajectories', action='store_true',
+                   help='do not save the per-step solutions (for animate_solutions.py)')
     p.add_argument('--verbose', action='store_true', help='do not silence the solvers')
     return p.parse_args()
 
 
-def run_scenario(scenario, n_steps, suite, inf_bound, logger):
-    """Solve n_steps MPC steps of scenario with suite, logging into logger. An
-    exception stops this scenario only (the steps solved so far stay in logger);
-    KeyboardInterrupt propagates, the caller still saves logger."""
-    gen = OcpQpGenerator(inf_bound=inf_bound)
-    interface = suite.solver_meta['casadi_interface_type']
-    need_acados = any(interface.get(n) == 'acados' for n in suite.solver_names)
-    scenario.reset()
-    for step in tqdm(range(n_steps), desc=scenario.name):
-        try:
-            gen.generate(scenario.qp_data(step))
-            if need_acados:  # the hpipm-* solvers solve the AcadosOcpQp
-                gen.generate_acados()
-            suite.solve(gen)
-        except Exception:
-            print(f"\n{scenario.name}: MPC step {step} failed, stopping this scenario after {step} QPs:")
-            traceback.print_exc()
+class MpcLogger(Logger):
+    """Logger with one record per (solver, MPC step); same columns as Logger.log."""
+
+    def log_step(self, scenario, step, solver_name, result, ref, problem, warm, t_setup):
+        self.problem_idx = max(self.problem_idx, step)
+        x_ref = ref.x_sol if ref is not None else None
+        ref_norm = np.linalg.norm(x_ref) if x_ref is not None else None
+        obj_ref = ref.obj_val if ref is not None else None
+        rel_err_norm = rel_obj_diff = None
+        if result.x_sol is not None and x_ref is not None and ref_norm:
+            rel_err_norm = np.linalg.norm(result.x_sol - x_ref) / ref_norm
+        if result.obj_val is not None and obj_ref is not None and obj_ref:
+            rel_obj_diff = abs(result.obj_val - obj_ref) / abs(obj_ref)
+        record = {
+            'problem': step,
+            'solver': solver_name,
+            'initial_guess': 'warm' if warm else 'zero',
+            **self._problem_dims(problem),
+            'return_status': result.return_status,
+            'success': result.return_status == 'SOLVER_RET_SUCCESS',
+            'ref_success': ref is not None and ref.return_status == 'SOLVER_RET_SUCCESS',
+            'nb_iter': result.nb_iter,
+            't_total': result.t_total,
+            't_solver_func_call': result.t_solver_func_call,
+            't_algorithm': result.t_algorithm,
+            't_func_eval': result.t_func_eval,
+            'obj_val': result.obj_val,
+            'rel_err_norm': rel_err_norm,
+            'rel_obj_diff': rel_obj_diff,
+            **self._constraint_violation(problem, result.x_sol, self._equality_mask(problem)),
+            'err_msg': result.err_msg,
+            'warm_start_used': result.warm_start_used,
+            'warm_start_type': 'shifted' if warm else 'none',
+            't_setup': t_setup,
+            'scenario': scenario,
+            'mpc_step': step,
+        }
+        if result.solver_stats is not None:
+            for k, v in result.solver_stats.items():
+                if k != 'return_flag':
+                    record[f'{result.name}_{k}'] = v
+        self.records.append(record)
+
+    @staticmethod
+    def _warm_start_text(df):
+        df_warm = df[df['initial_guess'] == 'warm']
+        lines = ["warm start: the solver's own solution of the previous MPC step, shifted by one stage"]
+        if 'warm_start_used' in df_warm.columns:
+            used = df_warm.groupby('solver')['warm_start_used'].first()
+            ignored = sorted(used[used == 'none'].index)
+            if ignored:
+                lines.append(f"solvers that ignore the warm start: {', '.join(ignored)}")
+        return "\n".join(lines)
+
+
+def quiet(silent):
+    return suppress_output() if silent else contextlib.nullcontext()
+
+
+def solve(solver, problem, warm_start, silent):
+    with quiet(silent):
+        solver.solve(problem, warm_start)
+    return solver.result()
+
+
+def finite_solution(result):
+    return result is not None and result.x_sol is not None and np.all(np.isfinite(result.x_sol))
+
+
+class Reference:
+    """Reference solves along one solver's trajectory: warm-started from the
+    previous reference solution (shifted), cold retry on failure. For open-loop
+    scenarios the results are cached per step (the QPs do not depend on the
+    solver)."""
+
+    def __init__(self, name, meta, problem, silent, cache):
+        self.name, self.silent, self.cache = name, silent, cache
+        self.cold = make_mpc_solver(name, meta, problem, False)
+        self.warm = make_mpc_solver(name, meta, problem, True)
+        self.results = {}
+        self.prev = None
+
+    def restart(self):
+        self.prev = None
+
+    def solve(self, problem, step, x0):
+        if self.cache and step in self.results:
+            self.prev = self.results[step]
+            return self.prev
+        ref = None
+        if finite_solution(self.prev):
+            ws = WarmStart(*problem.shifted_warm_start(self.prev.x_sol, self.prev.lam_g_sol, x0))
+            ref = solve(self.warm, problem, ws, self.silent)
+        if ref is None or ref.return_status != 'SOLVER_RET_SUCCESS':
+            ref = solve(self.cold, problem, None, self.silent)
+        self.prev = ref
+        if self.cache:
+            self.results[step] = ref
+        return ref
+
+    def close(self):
+        self.cold.close()
+        self.warm.close()
+
+
+class TrajectoryRecorder:
+    """Per MPC step: the plant state x0, the solution w and the success flag
+    of one solver's loop; save() writes them to an npz."""
+
+    def __init__(self, scenario, solver, problem):
+        self.scenario, self.solver, self.problem = scenario, solver, problem
+        self.steps, self.x0, self.w, self.success = [], [], [], []
+
+    def __call__(self, step, x0, result):
+        w = np.full(self.problem.n_w, np.nan)
+        if result is not None and result.x_sol is not None:
+            w = np.asarray(result.x_sol, dtype=float).ravel()
+        self.steps.append(step)
+        self.x0.append(np.asarray(x0, dtype=float).ravel())
+        self.w.append(w)
+        self.success.append(result is not None and result.return_status == 'SOLVER_RET_SUCCESS')
+
+    def save(self, path):
+        if not self.steps:
             return
-        n_records = len(logger.records)
-        logger.log(suite, problem=gen)
-        for record in logger.records[n_records:]:
-            record['scenario'] = scenario.name
-            record['mpc_step'] = step
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, scenario=self.scenario.name, solver=self.solver,
+                            closed_loop=self.scenario.closed_loop, N=self.problem.N,
+                            nx=np.asarray(self.problem.nx), nu=np.asarray(self.problem.nu),
+                            steps=np.asarray(self.steps), x0=np.asarray(self.x0),
+                            w=np.asarray(self.w, dtype=np.float32), success=np.asarray(self.success))
 
-        if scenario.closed_loop:
-            ref = suite.get_cold_result(REFERENCE_SOLVER)
-            if ref is None or ref.x_sol is None or ref.return_status != 'SOLVER_RET_SUCCESS':
-                status = None if ref is None else ref.return_status
-                print(f"\n{scenario.name}: reference solver {REFERENCE_SOLVER} failed at MPC step {step} "
-                      f"({status}): stopping this closed-loop scenario after {step + 1} QPs")
+
+def run_solver_loop(scenario, n_steps, name, meta, problem, reference, logger, silent, tick=None,
+                    stop_requested=lambda: False, record=None):
+    """One solver's full MPC loop on scenario, logged into logger. reference is
+    a Reference, or None if name is the reference solver itself (its own
+    results are the reference). An exception stops this loop only;
+    KeyboardInterrupt propagates. tick() is called after every step; the loop
+    ends before the next step once stop_requested() is true. record(step, x0,
+    result), if given, is called with every step's solution."""
+    cold = warm = None
+    try:
+        with quiet(silent):
+            cold = make_mpc_solver(name, meta, problem, False)
+            warm = make_mpc_solver(name, meta, problem, True)
+        scenario.reset()
+        if reference is not None:
+            reference.restart()
+        prev = None
+        for step in range(n_steps):
+            if stop_requested():
                 return
-            x_traj, u_traj = gen.extract_trajectory(ref.x_sol)
-            scenario.advance(step, x_traj, u_traj)
+            data = scenario.qp_data(step)
+            problem.set_data(data)
+            if prev is None:
+                solver, ws = cold, None
+            else:
+                solver = warm
+                ws = WarmStart(*problem.shifted_warm_start(prev.x_sol, prev.lam_g_sol, data.x0))
+            result = solve(solver, problem, ws, silent)
+            ref = result if reference is None else reference.solve(problem, step, data.x0)
+            logger.log_step(scenario.name, step, name, result, ref, problem, ws is not None, solver.t_setup)
+            if record is not None:
+                record(step, data.x0, result)
+            if tick is not None:
+                tick()
+            if not finite_solution(result):
+                print(f"\n{scenario.name}: {name} returned no finite solution at MPC step {step} "
+                      f"({result.return_status}), stopping its loop after {step + 1} QPs")
+                return
+            prev = result
+            if scenario.closed_loop:
+                scenario.advance(step, *problem.extract_trajectory(result.x_sol))
+                if not np.all(np.isfinite(scenario.x)):
+                    print(f"\n{scenario.name}: {name}'s closed loop diverged at MPC step {step}, stopping")
+                    return
+    except KeyboardInterrupt:
+        raise
+    except Exception:
+        print(f"\n{scenario.name}: {name} failed, stopping its loop:")
+        traceback.print_exc()
+    finally:
+        for s in (cold, warm):
+            if s is not None:
+                s.close()
 
 
-def combine(loggers):
-    """One Logger with the records of all loggers; problem indices are made
-    unique (the zero and warm records of a problem keep sharing their index)."""
-    combined = Logger(reference_solver=REFERENCE_SOLVER)
+def make_scenario(pname, horizon):
+    return PROBLEMS[pname]() if horizon is None else PROBLEMS[pname](N=horizon)
+
+
+def n_steps_of(scenario, steps):
+    n_steps = scenario.default_steps if steps is None else steps
+    if scenario.max_steps is not None and n_steps > scenario.max_steps:
+        n_steps = scenario.max_steps
+    return n_steps
+
+
+# ----------------------------------------------------------------------
+# parallel tasks
+# ----------------------------------------------------------------------
+_stop = False
+
+
+def _request_stop(signum, frame):
+    global _stop
+    _stop = True
+
+
+def run_task(task, cfg, cpu, results):
+    """Worker process: the MPC loop of one (scenario, solver). Sends
+    ('tick', task) after every step and finally ('done', task, records,
+    status, elapsed) on the results queue, also when interrupted.
+
+    SIGINT only sets a flag that the loop checks between steps: CasADi turns
+    an interrupt during a solve into an ordinary solver error, which the loop
+    would otherwise treat as a failed solve and continue."""
+    signal.signal(signal.SIGINT, _request_stop)
+    pname, name = task
+    if cpu is not None:
+        os.sched_setaffinity(0, {cpu})
+    t0 = time.time()
+    logger = MpcLogger(reference_solver=cfg['reference'])
+    status, reference, recorder = 'done', None, None
+    try:
+        scenario = make_scenario(pname, cfg['horizon'])
+        problem = ParametricOcpQp(scenario.structure_data(), inf_bound=cfg['inf_bound'], name=pname)
+        scenario.reset()
+        problem.set_data(scenario.qp_data(0))  # solvers are built on the structure, with data loaded
+        if name != cfg['reference']:
+            with quiet(cfg['silent']):
+                reference = Reference(cfg['reference'], cfg['meta'], problem, cfg['silent'],
+                                      cache=not scenario.closed_loop)
+        if cfg['trajectory_dir'] is not None:
+            recorder = TrajectoryRecorder(scenario, name, problem)
+        if not _stop:
+            run_solver_loop(scenario, n_steps_of(scenario, cfg['steps']), name, cfg['meta'], problem,
+                            reference, logger, cfg['silent'], tick=lambda: results.put(('tick', task)),
+                            stop_requested=lambda: _stop, record=recorder)
+        if _stop:
+            status = 'interrupted'
+    except Exception:
+        status = 'failed:\n' + traceback.format_exc()
+    finally:
+        if reference is not None:
+            reference.close()
+        if recorder is not None:
+            try:
+                recorder.save(cfg['trajectory_dir'] / f'{pname}__{name}.npz')
+            except Exception:
+                print(f"\n{pname} / {name}: saving the trajectories failed:\n{traceback.format_exc()}")
+    results.put(('done', task, logger.records, status, time.time() - t0))
+
+
+def run_tasks(tasks, cfg, jobs, cpus, total_steps):
+    """Run tasks in worker processes, at most jobs at a time (pinned to cpus
+    if given). Returns ({task: records}, interrupted)."""
+    ctx = multiprocessing.get_context('fork')
+    results = ctx.Queue()
+    pending = list(tasks)
+    slots = list(cpus[:jobs]) if cpus else [None] * jobs
+    running = {}  # task -> (process, slot)
+    records = {}
+    interrupted = False
+    bar = tqdm(total=total_steps, desc='MPC steps (all tasks)', smoothing=0.05)
+
+    def start_pending():
+        while pending and slots and not interrupted:
+            task = pending.pop(0)
+            slot = slots.pop(0)
+            proc = ctx.Process(target=run_task, args=(task, cfg, slot, results), name=f'{task[0]}:{task[1]}')
+            proc.start()
+            running[task] = (proc, slot)
+
+    def handle(msg):
+        if msg[0] == 'tick':
+            bar.update(1)
+            return
+        _, task, recs, status, elapsed = msg
+        records[task] = recs
+        proc, slot = running.pop(task)
+        proc.join()
+        slots.append(slot)
+        cpu = '' if slot is None else f' (cpu {slot})'
+        tqdm.write(f"{task[0]} / {task[1]}: {status}, {len(recs)} steps in {elapsed:.0f} s{cpu}")
+        start_pending()
+
+    def drain(timeout):
+        try:
+            handle(results.get(timeout=timeout))
+            while True:
+                handle(results.get_nowait())
+        except queue_module.Empty:
+            pass
+
+    start_pending()
+    deadline = None
+    while running:
+        try:
+            drain(1.0)
+            # a worker that died without reporting (native crash, killed)
+            for task, (proc, slot) in list(running.items()):
+                if not proc.is_alive():
+                    drain(2.0)  # its last messages may still be on the way
+                    if task in running:
+                        running.pop(task)
+                        slots.append(slot)
+                        records[task] = []
+                        tqdm.write(f"{task[0]} / {task[1]}: CRASHED (exit code {proc.exitcode}), no results")
+                        start_pending()
+            if deadline is not None and time.time() > deadline:
+                for task, (proc, _) in running.items():
+                    tqdm.write(f"{task[0]} / {task[1]}: did not stop, terminating it (results lost)")
+                    proc.terminate()
+                    proc.join()
+                    records[task] = []
+                running.clear()
+        except KeyboardInterrupt:
+            if interrupted:
+                continue
+            interrupted = True
+            pending.clear()
+            tqdm.write("\nInterrupted: stopping the running tasks and saving what is solved so far")
+            for proc, _ in running.values():
+                if proc.is_alive():
+                    os.kill(proc.pid, signal.SIGINT)
+            deadline = time.time() + 120
+    bar.close()
+    return records, interrupted
+
+
+# ----------------------------------------------------------------------
+# results
+# ----------------------------------------------------------------------
+def combine(loggers, reference):
+    """One MpcLogger with the records of all loggers; problem indices are made
+    unique per scenario (the solvers of one step keep sharing their index)."""
+    combined = MpcLogger(reference_solver=reference)
     for logger in loggers:
-        combined.nb_warm_skipped += logger.nb_warm_skipped
         local_to_combined = {}
         for record in logger.records:
             if record['problem'] not in local_to_combined:
@@ -120,18 +492,24 @@ def combine(loggers):
 
 
 def save_plots(logger, name, timestamp):
-    """Per-mode figures in OUTPUT_DIR (never shown, never in benchmark_suite/output)."""
+    """Figures of the warm records (all steps but the first) in OUTPUT_DIR."""
+    df = logger.to_dataframe()
+    df = df[df['initial_guess'] == 'warm']
+    if df['problem'].nunique() < 2:
+        return
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     common = dict(show=False, save=True, output_folder=str(OUTPUT_DIR), file_name_appendix=timestamp)
     plots = [
-        (plot_time_profile, f'{name}_time_profile', dict(time_field='t_total')),
+        # t_algorithm: each solver's own timer (t_total is 0 for osqp, whose CasADi
+        # interface does not fill the wall-time stats, see benchmark_suite logs)
+        (plot_time_profile, f'{name}_time_profile', dict(time_field='t_algorithm')),
         (plot_iter_profile, f'{name}_iter_profile', {}),
         (plot_rel_error_distribution, f'{name}_rel_err_norm_dist', {}),
         (plot_rel_error_distribution, f'{name}_rel_obj_diff_dist', dict(field='rel_obj_diff')),
     ]
     for plot_fn, plot_name, kwargs in plots:
         try:
-            plot_per_mode(plot_fn, logger, plot_name, **common, **kwargs)
+            plot_per_mode(plot_fn, df, plot_name, **common, **kwargs)
         except Exception as e:  # a plotting problem must not lose the run
             print(f"WARNING: plot {plot_name} failed: {e}")
         finally:
@@ -143,52 +521,65 @@ def main():
     # unique per run (pid: runs started in the same second do not overwrite each other)
     timestamp = f"{datetime.now().strftime('%Y_%m_%d_%H%M%S')}_{os.getpid()}"
     problems = list(dict.fromkeys(args.problems))  # drop duplicates (same file names)
+    with open(META_PATH) as f:
+        meta = yaml.safe_load(f)
+    for name, opts in MPC_WARM_START_OPTS.items():
+        meta['warm_start_opts'][name] = {**meta['warm_start_opts'].get(name, {}), **opts}
+    solvers = list(dict.fromkeys(args.solvers + ([] if args.no_hpipm else HPIPM_SOLVERS)))
+    unknown = [s for s in solvers + [args.reference] if s not in meta['solver_opts'] and
+               s not in meta['casadi_interface_type']]
+    assert not unknown, f"unknown solvers: {unknown}"
 
-    solvers = list(args.solvers)
-    if REFERENCE_SOLVER not in solvers and any(PROBLEMS[p].closed_loop for p in problems):
-        print(f"Adding reference solver {REFERENCE_SOLVER}: it drives the closed-loop scenarios")
-        solvers.append(REFERENCE_SOLVER)
-    suite = SolverSuite(solvers, initial_guesses=tuple(args.initial_guesses),
-                        reference_solver=REFERENCE_SOLVER)
-    if not args.no_hpipm:
-        suite.add_hpipm_variants()
-    suite.silent = not args.verbose
-    print(f"Solvers: {suite.solver_names}")
-    print(f"Initial guesses: {suite.initial_guesses}")
+    cfg = dict(meta=meta, reference=args.reference, horizon=args.horizon, steps=args.steps,
+               inf_bound=args.inf_bound, silent=not args.verbose,
+               trajectory_dir=None if args.no_trajectories else LOG_DIR / f'trajectories_{timestamp}')
+    # the longest tasks first (atlas, then the ipopt solvers), so they do not end up last
+    tasks = [(p, s) for p in problems for s in sorted(solvers, key=lambda s: 'ipopt' not in s)]
+    total_steps = 0
+    for pname in problems:
+        scenario = make_scenario(pname, args.horizon)
+        n = n_steps_of(scenario, args.steps)
+        if args.steps is not None and n < args.steps:
+            print(f"WARNING: {pname} supports at most {n} steps, using {n}")
+        print(f"{scenario.describe()}: {n} MPC steps per solver")
+        total_steps += n * len(solvers)
+    cpus = None if args.no_pin else physical_cpus()
+    jobs = args.jobs or (len(cpus) if cpus else os.cpu_count())
+    jobs = max(1, min(jobs, len(tasks)))
+    if cpus is not None and jobs > len(cpus):
+        print(f"WARNING: {jobs} jobs but {len(cpus)} physical cores: not pinning")
+        cpus = None
+    print(f"Solvers: {solvers}")
+    print(f"Reference: {args.reference}")
+    print(f"{len(tasks)} tasks, {jobs} at a time" + ("" if cpus is None else ", one physical core each"))
+
+    t0 = time.time()
+    records, interrupted = run_tasks(tasks, cfg, jobs, cpus, total_steps)
+    print(f"All tasks: {time.time() - t0:.0f} s")
+    if cfg['trajectory_dir'] is not None:
+        print(f"Trajectories: {cfg['trajectory_dir']}")
 
     loggers = []
-    interrupted = False
-    for name in problems:
-        scenario = PROBLEMS[name]() if args.horizon is None else PROBLEMS[name](N=args.horizon)
-        n_steps = scenario.default_steps if args.steps is None else args.steps
-        if scenario.max_steps is not None and n_steps > scenario.max_steps:
-            print(f"WARNING: {name} supports at most {scenario.max_steps} steps, using {scenario.max_steps}")
-            n_steps = scenario.max_steps
-        print(f"\n=== {scenario.describe()}: {n_steps} MPC steps ===")
-        logger = Logger(reference_solver=REFERENCE_SOLVER)
-        try:
-            run_scenario(scenario, n_steps, suite, args.inf_bound, logger)
-        except KeyboardInterrupt:
-            interrupted = True
-            print(f"\nInterrupted: saving the {logger.problem_idx + 1} solved {name} QPs and stopping")
+    for pname in problems:
+        logger = MpcLogger(reference_solver=args.reference)
+        for s in solvers:  # in --solvers order
+            logger.records.extend(records.get((pname, s), []))
         if not logger.records:
-            print(f"{name}: nothing to save")
-        else:
-            loggers.append(logger)
-            # save before anything else can fail
-            csv_path, summary_path = logger.save(log_dir=LOG_DIR, name=f'{name}_{timestamp}')
-            print(f"Logged {name} to {csv_path}")
-            print(f"\n=== {name}: summary ===")
-            logger.print_summary()
-            logger.print_all_error_messages()
-            if not args.no_plots and not interrupted and logger.problem_idx > 0:
-                save_plots(logger, name, timestamp)
-        if interrupted:
-            break
+            print(f"{pname}: nothing to save")
+            continue
+        logger.problem_idx = max(r['problem'] for r in logger.records)
+        loggers.append(logger)
+        csv_path, _ = logger.save(log_dir=LOG_DIR, name=f'{pname}_{timestamp}')
+        print(f"\nLogged {pname} to {csv_path}")
+        print(f"\n=== {pname}: summary ===")
+        logger.print_summary()
+        logger.print_all_error_messages()
+        if not args.no_plots and not interrupted:
+            save_plots(logger, pname, timestamp)
 
     if len(loggers) > 1:
-        combined = combine(loggers)
-        csv_path, summary_path = combined.save(log_dir=LOG_DIR, name=f'combined_{timestamp}')
+        combined = combine(loggers, args.reference)
+        csv_path, _ = combined.save(log_dir=LOG_DIR, name=f'combined_{timestamp}')
         print(f"\nLogged combined results to {csv_path}")
         print("\n=== Combined summary ===")
         combined.print_summary()

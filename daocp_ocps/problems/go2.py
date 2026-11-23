@@ -245,6 +245,23 @@ class Go2Scenario(Scenario):
                          lbu=lbu, ubu=ubu, C=C, D=D, lg=lg, ug=ug,
                          x0=self.x.copy(), name=f'{self.name}_{step}')
 
+    def structure_data(self):
+        """Pattern of every go2 QP: all feet in contact (B[6:9] blocks present,
+        input bounds lb < ub) at a generic yaw (A[0:3, 6:9] = dt R(psi) has exact
+        zeros at psi = 0), so the structure is fixed over the gait; swing feet
+        are inequality rows with lb == ub == 0 at the steps they are in swing."""
+        N, dt, psi = self.N, self.dt, 0.3
+        r = [rot_z(psi) @ SHOULDERS[f] - np.array([0.0, 0.0, self.height]) for f in range(4)]
+        contact = [True] * 4
+        lb, ub = get_u_bounds(contact)
+        Q = np.diag(np.append(STAND_WEIGHTS, 0.0))
+        return OcpQpData(A=[get_A(psi, dt)] * N, B=[get_B(psi, r, contact, dt)] * N,
+                         Q=[Q] * (N + 1), R=[ALPHA * np.eye(NU)] * N,
+                         lbu=[lb] * N, ubu=[ub] * N,
+                         C=[np.zeros((16, NX))] * N + [None], D=[self.D_fric] * N + [None],
+                         lg=[self.lg_fric] * N + [None], ug=[self.ug_fric] * N + [None],
+                         x0=np.zeros(NX), name=f'{self.name}_structure')
+
     def advance(self, step, x_traj, u_traj):
         assert self._stage0 is not None and self._stage0[0] == step, "advance() must follow qp_data(step)"
         _, A, B0, lb, ub = self._stage0
