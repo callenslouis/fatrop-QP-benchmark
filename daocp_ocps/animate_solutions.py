@@ -20,10 +20,16 @@ Views:
                  forces u_0 (wide translucent strokes, 1 m per 300 N),
                  predicted CoM horizon; side panels: CoM position and yaw
                  tracking errors over time
-  atlas,         state-space view (linearized models in deviation coordinates,
-  quadruped_arm  no kinematics available): bars of the plant state and of the
-                 applied input u_0 (relative to its bound), and a time series
-                 (closed loop: |x|, open loop: input deviation from the reference)
+  atlas,         3D, the robot itself (meshes and kinematics of the URDF models
+  quadruped_arm  the QPs were linearized from, robot_models.py; run
+                 fetch_robot_models.py once): links colored by joint torque /
+                 limit of u_0, support polygon with the CoM ground projection
+                 and its predicted path per solver; atlas: the deviating
+                 solvers' robots as stick figures; quadruped: contact forces and
+                 the predicted gripper paths; side panels: atlas CoM offset /
+                 quadruped trunk roll and pitch, and the largest torque
+                 utilization over time (--state-space: the former bar view of
+                 the plant state and of u_0)
 
 One process per scenario. Output: output/<scenario>_animation_<stamp>.mp4 (gif
 if ffmpeg is missing or with --format gif).
@@ -42,10 +48,13 @@ import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import matplotlib
 
 matplotlib.use('Agg')
+import matplotlib.cm
+import matplotlib.colors
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import animation
@@ -519,7 +528,202 @@ class StateSpaceView:
         self.panel.update(t)
 
 
-VIEWS = {'quadrotor': QuadrotorView, 'go2': Go2View}
+class RobotView:
+    """The robot itself (URDF meshes and kinematics of the models the QPs were
+    linearized from, robot_models.py; data/robots from fetch_robot_models.py).
+
+    3D: the robot in the reference solver's plant state, every link colored by
+    the torque of its joint in the applied input u_0, relative to the torque
+    limit; the support polygon (atlas: the pinned left sole, quadruped: the four
+    pinned feet) with the ground projection of the center of mass (CoM) and its
+    predicted path over the horizon for every shown solver; atlas (closed loop,
+    every solver drives its own robot): the deviating solvers' robots as stick
+    figures; quadruped: the contact forces of u_0 at the feet (wide translucent
+    strokes) and the gripper's predicted path for every shown solver.
+    Side panels: atlas: CoM offset from the sole center and the largest torque
+    utilization; quadruped: trunk roll / pitch of the recorded state and the
+    largest torque utilization."""
+    # ReLUQP.jl: atlas uses h = 0.01 s, the quadruped's recorded states h = 0.005 s
+    DT = {'atlas': 0.01, 'quadruped_arm': 0.005}
+    VIEW = {'atlas': dict(elev=12, azim=-58), 'quadruped_arm': dict(elev=22, azim=-52)}
+    ZOOM = {'atlas': 1.35, 'quadruped_arm': 1.05}
+    FORCE_SCALE = 1 / 250.0  # m per N
+    CMAP = matplotlib.colors.LinearSegmentedColormap.from_list('utilization', ['#cfcdc6', '#eda100', FAIL])
+
+    def __init__(self, fig, shown, scenario, N, closed_loop):
+        from daocp_ocps.robot_models import ROBOT_OF
+        self.robot = robot = ROBOT_OF[scenario.name]()
+        self.shown, self.closed_loop, self.name = shown, closed_loop, scenario.name
+        self.dt = self.DT.get(scenario.name)
+        model = robot.model
+        self.link_joint = [model.actuating_joint(l) for l in model.order]
+        gs = fig.add_gridspec(2, 2, width_ratios=[1.45, 1], left=0.0, right=0.97, top=0.88, bottom=0.12,
+                              hspace=0.35, wspace=0.16)
+        ax = self.ax = fig.add_subplot(gs[:, 0], projection='3d')
+        style_3d(ax)
+        # explicit drawing order: matplotlib would sort the ground plane against the robot by
+        # their average depths and draw it over the legs; the robot mesh still sorts its own
+        # triangles by depth, the overlays (CoM, forces, stick figures) are drawn on top
+        ax.computed_zorder = False
+        ref = shown[0].run
+
+        # fixed camera around the reference robot's motion
+        samples = np.unique(np.linspace(0, ref.T - 1, 8).astype(int))
+        P = np.concatenate([model.triangles(robot.pose(ref.x0[j])).reshape(-1, 3) for j in samples])
+        lo, hi = P.min(axis=0), P.max(axis=0)
+        lo[2] = min(lo[2], robot.ground_z)
+        center, half = (lo + hi) / 2, 0.55 * (hi - lo).max()
+        ax.set_xlim(center[0] - half, center[0] + half)
+        ax.set_ylim(center[1] - half, center[1] + half)
+        ax.set_zlim(robot.ground_z, robot.ground_z + 2 * half)
+        ax.set_box_aspect((1, 1, 1), zoom=self.ZOOM.get(scenario.name, 1.0))
+        ax.view_init(**self.VIEW.get(scenario.name, {}))
+        for setter in (ax.set_xlabel, ax.set_ylabel, ax.set_zlabel):
+            setter('')
+        ax.set_xticklabels([])
+        ax.set_yticklabels([])
+        ax.set_zticklabels([])
+        elev, azim = np.radians(ax.elev), np.radians(ax.azim)
+        cam = np.array([np.cos(elev) * np.cos(azim), np.cos(elev) * np.sin(azim), np.sin(elev)])
+        self.light = (cam + np.array([0, 0, 0.6])) / np.linalg.norm(cam + np.array([0, 0, 0.6]))
+
+        # ground, grid and support polygon
+        g = robot.ground_z
+        x0, x1, y0, y1 = center[0] - half, center[0] + half, center[1] - half, center[1] + half
+        ground = Poly3DCollection([[(x0, y0, g), (x1, y0, g), (x1, y1, g), (x0, y1, g)]],
+                                  facecolors='#f3f2ee', edgecolors='none', zorder=0)
+        ax.add_collection3d(ground, autolim=False)
+        step = 0.1 if half < 0.6 else 0.25
+        segs = [[(x, y0, g), (x, y1, g)] for x in np.arange(np.ceil(x0 / step), np.floor(x1 / step) + 1) * step] + \
+               [[(x0, y, g), (x1, y, g)] for y in np.arange(np.ceil(y0 / step), np.floor(y1 / step) + 1) * step]
+        ax.add_collection3d(Line3DCollection(segs, colors=GRID, linewidths=0.5, zorder=0.1), autolim=False)
+        sp = np.asarray(robot.support)
+        ax.add_collection3d(Poly3DCollection([np.c_[sp, np.full(len(sp), g + 1e-4)]], facecolors='#2a78d6',
+                                             alpha=0.18, edgecolors='none', zorder=0.2), autolim=False)
+        outline = np.vstack([sp, sp[:1]])
+        ax.plot(outline[:, 0], outline[:, 1], np.full(len(outline), g), color='#2a78d6', linewidth=1.0,
+                linestyle=(0, (4, 2)), zorder=3.5)  # on top: visible through the feet
+        self.support_center = sp.mean(axis=0)
+
+        # the robot (reference solver) and the other shown solvers
+        self.mesh = Poly3DCollection([], linewidths=0.15, zorder=1)
+        ax.add_collection3d(self.mesh, autolim=False)
+        self.com_line, = ax.plot([], [], [], color=REF_COLOR, linewidth=0.8, linestyle='--', zorder=2)
+        self.artists = []
+        for s in shown:
+            stick = None
+            if closed_loop and not s.is_ref:
+                stick = Line3DCollection([], colors=s.color, linewidths=1.8, zorder=2.5)
+                ax.add_collection3d(stick, autolim=False)
+            com_dot, = ax.plot([], [], [], marker='o', markersize=6 if s.is_ref else 5, color=s.color,
+                               linestyle='none', zorder=4)
+            com_pred, = ax.plot([], [], [], color=s.color, linewidth=1.4, linestyle=':', zorder=3)
+            forces = None
+            if robot.contact_forces(robot.pose(ref.x0[0]), ref.u0[0]):
+                forces = Line3DCollection([], colors=s.color, linewidths=5 if s.is_ref else 3.5, alpha=0.45,
+                                          zorder=3)
+                ax.add_collection3d(forces, autolim=False)
+            ee_pred = [ax.plot([], [], [], color=s.color, linewidth=1.2, linestyle='--', zorder=3)[0]
+                       for _ in robot.END_EFFECTORS] if scenario.name == 'quadruped_arm' else []
+            self.artists.append((stick, com_dot, com_pred, forces, ee_pred))
+
+        sm = matplotlib.cm.ScalarMappable(norm=matplotlib.colors.Normalize(0, 1), cmap=self.CMAP)
+        cax = fig.add_axes([0.04, 0.16, 0.012, 0.22])
+        cb = fig.colorbar(sm, cax=cax)
+        cax.set_title('joint torque\n/ limit (u_0)', fontsize=8, color=TEXT_SECONDARY, loc='left', pad=6)
+        cb.ax.tick_params(labelsize=7, colors=TEXT_SECONDARY)
+        note = ('blue: support polygon (pinned left sole); dots: CoM ground projection,\n'
+                'dotted: its predicted path over the horizon; thin lines: deviating solvers\' robots'
+                if scenario.name == 'atlas' else
+                'blue: support polygon (pinned feet); dots: CoM ground projection, dotted: predicted;\n'
+                'dashed: predicted gripper path; strokes at the feet: contact forces of u_0 (1 m per 250 N)')
+        ax.text2D(0.02, 0.97, note, transform=ax.transAxes, fontsize=8, color=TEXT_SECONDARY, va='top', wrap=True)
+
+        # side panels
+        util = [self.utilization_series(s.run) for s in shown]
+        if scenario.name == 'atlas':
+            com = [np.array([robot.model.com(robot.pose(x))[:2] for x in s.run.x0]) for s in shown]
+            off = [100 * np.linalg.norm(c - self.support_center, axis=1) for c in com]
+            self.panel = TimePanel(fig.add_subplot(gs[0, 1]), shown, off, 'CoM offset from sole center [cm]',
+                                   self.dt, logy=False)
+        else:
+            ax1 = fig.add_subplot(gs[0, 1])
+            style_2d(ax1)
+            rp = np.degrees(np.array([self.roll_pitch(x) for x in ref.x0]))
+            t = np.arange(ref.T) * self.dt
+            ax1.plot(t, rp[:, 0], color=REF_COLOR, linewidth=1.5, label='roll')
+            ax1.plot(t, rp[:, 1], color=REF_COLOR, linewidth=1.2, linestyle='--', label='pitch')
+            ax1.legend(frameon=False, fontsize=8)
+            ax1.set_xlabel('time [s]', color=TEXT_SECONDARY, fontsize=9)
+            ax1.set_ylabel('trunk angle [deg]\n(recorded state)', color=TEXT_SECONDARY, fontsize=9)
+            cursor = ax1.axvline(0, color=TEXT_SECONDARY, linewidth=0.8, linestyle='--')
+            self.panel = SimpleNamespace(update=lambda j, c=cursor, dt=self.dt: c.set_xdata([j * dt, j * dt]))
+        self.panel2 = TimePanel(fig.add_subplot(gs[1, 1]), shown, util, 'largest joint torque / limit (u_0)',
+                                self.dt, logy=False)
+        self.panel2.ax.axhline(1, color=FAIL, linewidth=0.8, linestyle='--')
+
+    def roll_pitch(self, x):
+        T = self.robot.pose(x)
+        R = T[self.robot.model.root][:3, :3]
+        return np.arctan2(R[2, 1], R[2, 2]), -np.arcsin(np.clip(R[2, 0], -1, 1))
+
+    def utilization(self, u):
+        lim = self.robot.joint_limit
+        return {j: abs(tau) / lim[j] for j, tau in self.robot.torques(u).items() if j in lim}
+
+    def utilization_series(self, run):
+        return np.array([max(self.utilization(u).values()) if np.all(np.isfinite(u)) else np.nan
+                         for u in run.u0])
+
+    def update(self, t):
+        robot, model = self.robot, self.robot.model
+        ref = self.shown[0].run
+        j = step_of(self.shown[0], t)
+        T = robot.pose(ref.x0[j])
+        tri = model.triangles(T)
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-15
+        shade = 0.42 + 0.58 * np.abs(n @ self.light)
+        u0 = ref.u0[j]
+        util = self.utilization(u0) if np.all(np.isfinite(u0)) else {}
+        link_util = np.array([util.get(jn, 0.0) if jn else 0.0 for jn in self.link_joint])
+        rgb = self.CMAP(np.clip(link_util[model.face_link], 0, 1))[:, :3] * shade[:, None]
+        colors = np.c_[rgb, np.ones(len(rgb))]
+        self.mesh.set_verts(tri)
+        self.mesh.set_facecolor(colors)
+        self.mesh.set_edgecolor(colors)
+        g = robot.ground_z
+        for s, (stick, com_dot, com_pred, forces, ee_pred) in zip(self.shown, self.artists):
+            js = step_of(s, t)
+            Ts = T if (s.is_ref or not self.closed_loop) else robot.pose(s.run.x0[js])
+            if stick is not None:
+                stick.set_segments(model.skeleton(Ts))
+            c = model.com(Ts)
+            com_dot.set_data_3d([c[0]], [c[1]], [g])
+            if s.is_ref:
+                self.com_line.set_data_3d([c[0], c[0]], [c[1], c[1]], [g, c[2]])
+            Xp = s.run.X[js]
+            if np.all(np.isfinite(Xp)):
+                poses = [robot.pose(x) for x in Xp]
+                cp = np.array([model.com(P) for P in poses])
+                com_pred.set_data_3d(cp[:, 0], cp[:, 1], np.full(len(cp), g))
+                for line, link in zip(ee_pred, robot.END_EFFECTORS):
+                    ep = np.array([P[link][:3, 3] for P in poses])
+                    line.set_data_3d(*ep.T)
+            else:
+                com_pred.set_data_3d([], [], [])
+                for line in ee_pred:
+                    line.set_data_3d([], [], [])
+            if forces is not None:
+                u = s.run.u0[js]
+                segs = [[p, p + f * self.FORCE_SCALE] for p, f in robot.contact_forces(Ts, u)] \
+                    if np.all(np.isfinite(u)) else []
+                forces.set_segments(segs)
+        self.panel.update(t)
+        self.panel2.update(t)
+
+
+VIEWS = {'quadrotor': QuadrotorView, 'go2': Go2View, 'atlas': RobotView, 'quadruped_arm': RobotView}
 
 
 # ----------------------------------------------------------------------
@@ -547,7 +751,12 @@ def animate_scenario(scenario_name, files, args, tag):
     scenario = PROBLEMS[scenario_name](N=N)
     fig = plt.figure(figsize=(13, 7.2), dpi=args.dpi)
     fig.patch.set_facecolor('white')
-    view = VIEWS.get(scenario_name, StateSpaceView)(fig, shown, scenario, N, closed_loop)
+    view_cls = VIEWS.get(scenario_name, StateSpaceView)
+    if view_cls is RobotView and (args.state_space or not robot_data_available(scenario_name)):
+        if not args.state_space:
+            lines.append("  robot models missing (run fetch_robot_models.py): state-space view")
+        view_cls = StateSpaceView
+    view = view_cls(fig, shown, scenario, N, closed_loop)
     dt = getattr(view, 'dt', None)
     title = fig.text(0.01, 0.97, '', fontsize=13, fontweight='bold', color=TEXT, va='top')
     status = fig.text(0.01, 0.925, '', fontsize=9, color=FAIL, va='top')
@@ -585,6 +794,13 @@ def animate_scenario(scenario_name, files, args, tag):
     return '\n'.join(lines)
 
 
+def robot_data_available(scenario_name):
+    robots = HERE / 'data' / 'robots'
+    files = {'atlas': ['atlas.urdf', 'atlas_meshes.npz'],
+             'quadruped_arm': ['widowGo1.urdf', 'widowGo1_meshes.npz', 'widowGo1_ref.npz']}
+    return all((robots / f).exists() for f in files.get(scenario_name, []))
+
+
 def _worker(job):
     scenario_name, files, args, tag = job
     try:
@@ -611,6 +827,8 @@ def main(argv=None):
     ap.add_argument('--format', choices=('mp4', 'gif'), default='mp4')
     ap.add_argument('--out-dir', type=Path, default=OUT_DIR)
     ap.add_argument('--jobs', type=int, default=None, help="processes (default: one per scenario)")
+    ap.add_argument('--state-space', action='store_true',
+                    help="atlas / quadruped_arm: the state-space bars instead of the robot view")
     args = ap.parse_args(argv)
 
     directory = args.directory or latest_trajectory_dir()
