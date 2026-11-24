@@ -1,0 +1,11 @@
+hpipm: 7042 samples below root, 311.8 us/it
+  init                                       0.2%       0.5 us/it
+  condensing / expansion (acados)            1.7%       5.4 us/it
+  KKT reduce/expand (slacks, bound duals)    0.9%       2.9 us/it
+  Riccati: factorize + predictor solve      63.0%     196.3 us/it
+  Riccati: corrector solve                  16.2%      50.6 us/it
+  residuals (g, grad, J^T lam)              13.2%      41.3 us/it
+  step length                                1.2%       3.9 us/it
+  mu, mu_aff, dual-bound safeguard           1.5%       4.6 us/it
+  iterate update                             1.3%       4.1 us/it
+  rest (rhs assembly, Dx/De, conv. test)     0.7%       2.3 us/it
