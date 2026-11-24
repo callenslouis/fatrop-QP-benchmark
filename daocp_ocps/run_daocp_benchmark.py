@@ -13,29 +13,45 @@ Per scenario, every solver runs its own full MPC loop:
   - closed-loop scenarios (atlas, quadrotor, go2) apply the first control of
     the solver's own solution to the plant, so every solver drives its own
     trajectory; open-loop ones (quadruped_arm) see the same QPs for all solvers
-  - accuracy (rel_err_norm, rel_obj_diff) is measured against the reference
-    solver (--reference) on the same QP: built once as well, warm-started from
-    its previous reference solution along the solver's trajectory, with a cold
-    retry if that fails
   - a solver's loop stops early if it returns no (finite) solution, or the
     plant state becomes non-finite
 
-Parallel: every (scenario, solver) loop is a task that runs in its own process
-(its own problem, solver and reference instances, no shared native state), at
-most --jobs at a time, each pinned to its own physical core (one logical CPU
-per core, so no two tasks share a hyperthread pair). The solve times are
-measured with the other tasks running: all solvers see the same machine load,
-but absolute times can differ from a quiet machine (--jobs 1 for that). A task
-that crashes loses only its own results; on Ctrl-C the running tasks stop and
-everything solved so far is saved.
+Repeated runs (--runs R, as the DAOCP paper, which averages over 50 runs per
+simulation step): every (scenario, solver) MPC loop is timed in R independent
+runs, each a fresh process with its own solver instances. The runs are
+deterministic (same QPs, same solutions), only the timings differ; the
+post-processing averages them per MPC step (run_averaging.py). The timed runs
+only solve the benchmarked solver, nothing else runs between their steps.
 
-Records: initial_guess 'zero' (step 0) / 'warm' (later steps), 'problem' =
-'mpc_step' (the same index for all solvers), extra columns 'scenario',
-'mpc_step', 'warm_start_type' ('none' / 'shifted') and 't_setup' (build time of
-the solver instance used, s).
+Accuracy: one extra, untimed 'accuracy' pass per (scenario, solver) runs the
+same loop and solves every step with the reference solver (--reference) as
+well: built once, warm-started from its previous reference solution along the
+solver's trajectory, with a cold retry if that fails. Its rel_err_norm,
+rel_obj_diff and ref_success are copied into the records of the timed runs
+whose solution of that step is the same (same objective; column
+same_as_accuracy_run), which is every step of a deterministic run. The pass
+also saves the trajectories. Its timings are not used (the reference solves
+between the steps change the cache state).
 
-Logs:    daocp_ocps/logs/<scenario>_<timestamp>_<pid>.csv (+ _summary.txt), and
-         combined_<timestamp>_<pid>.csv over all scenarios
+Parallel: every (scenario, solver, run) and every accuracy pass is a task that
+runs in its own process (its own problem, solver and reference instances, no
+shared native state), at most --jobs at a time, each pinned to its own
+physical core (one logical CPU per core, so no two tasks share a hyperthread
+pair). The solve times are measured with the other tasks running: all solvers
+see the same machine load, but absolute times can differ from a quiet machine
+(--jobs 1 for that). A task that crashes loses only its own results; on Ctrl-C
+the running tasks stop and everything solved so far is saved.
+
+Records: one per (solver, MPC step, run); initial_guess 'zero' (step 0) /
+'warm' (later steps), 'problem' = 'mpc_step' (the same index for all solvers
+and runs), extra columns 'scenario', 'mpc_step', 'run', 'warm_start_type'
+('none' / 'shifted'), 'same_as_accuracy_run' and 't_setup' (build time of the
+solver instance used, s). The printed summaries and the figures below use the
+run averages.
+
+Logs:    daocp_ocps/logs/<scenario>_<timestamp>_<pid>.csv (+ _summary.txt), the
+         timed runs; <scenario>_<timestamp>_<pid>_accuracy.csv, the accuracy
+         pass; combined_<timestamp>_<pid>.csv, the timed runs of all scenarios
 Figures: daocp_ocps/output/<scenario>_<plot>_warm_<timestamp>_<pid>.png
 Trajectories (unless --no-trajectories, for animate_solutions.py):
          daocp_ocps/logs/trajectories_<timestamp>_<pid>/<scenario>__<solver>.npz
@@ -44,7 +60,8 @@ Trajectories (unless --no-trajectories, for animate_solutions.py):
 
 Run from fatrop-QP-benchmark (inside the container), e.g.
     python3 daocp_ocps/run_daocp_benchmark.py                        # everything
-    python3 daocp_ocps/run_daocp_benchmark.py --problems atlas --steps 20
+    python3 daocp_ocps/run_daocp_benchmark.py --runs 20
+    python3 daocp_ocps/run_daocp_benchmark.py --problems atlas --steps 20 --runs 2
 """
 
 import argparse
@@ -81,6 +98,13 @@ from benchmark_suite.problem_solving.warm_start import WarmStart
 from daocp_ocps.mpc_solvers import make_mpc_solver
 from daocp_ocps.parametric_ocp_qp import ParametricOcpQp
 from daocp_ocps.problems import PROBLEMS
+from daocp_ocps.run_averaging import average_records
+
+DEFAULT_RUNS = 10
+ACCURACY = 'accuracy'  # run id of the accuracy pass (the timed runs are 0..R-1)
+# accuracy is copied from the accuracy pass if the objective of a step matches to this
+# relative tolerance (deterministic runs give the same bits)
+SAME_SOLUTION_RTOL = 1e-9
 
 # the solvers of run_parallel_benchmark.py (plus the hpipm-*-none variants)
 DEFAULT_SOLVERS = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'fatrop-qp-fast',
@@ -128,6 +152,9 @@ def parse_args():
                    help="override the horizon N of every scenario (default: the upstream N)")
     p.add_argument('--solvers', nargs='+', default=DEFAULT_SOLVERS, help='solvers (solver_meta.yaml names)')
     p.add_argument('--no-hpipm', action='store_true', help=f'do not add {", ".join(HPIPM_SOLVERS)}')
+    p.add_argument('--runs', type=int, default=DEFAULT_RUNS,
+                   help=f'timed runs of every (scenario, solver) MPC loop, averaged per MPC step '
+                        f'in the post-processing (default: {DEFAULT_RUNS})')
     p.add_argument('--reference', default=REFERENCE_SOLVER, help='reference solver for the accuracy columns')
     p.add_argument('--jobs', type=int, default=None,
                    help='tasks (scenario, solver loops) running at the same time '
@@ -145,7 +172,7 @@ def parse_args():
 class MpcLogger(Logger):
     """Logger with one record per (solver, MPC step); same columns as Logger.log."""
 
-    def log_step(self, scenario, step, solver_name, result, ref, problem, warm, t_setup):
+    def log_step(self, scenario, step, solver_name, result, ref, problem, warm, t_setup, run=0):
         self.problem_idx = max(self.problem_idx, step)
         x_ref = ref.x_sol if ref is not None else None
         ref_norm = np.linalg.norm(x_ref) if x_ref is not None else None
@@ -178,6 +205,7 @@ class MpcLogger(Logger):
             't_setup': t_setup,
             'scenario': scenario,
             'mpc_step': step,
+            'run': run,
         }
         if result.solver_stats is not None:
             for k, v in result.solver_stats.items():
@@ -276,13 +304,15 @@ class TrajectoryRecorder:
 
 
 def run_solver_loop(scenario, n_steps, name, meta, problem, reference, logger, silent, tick=None,
-                    stop_requested=lambda: False, record=None):
-    """One solver's full MPC loop on scenario, logged into logger. reference is
-    a Reference, or None if name is the reference solver itself (its own
-    results are the reference). An exception stops this loop only;
-    KeyboardInterrupt propagates. tick() is called after every step; the loop
-    ends before the next step once stop_requested() is true. record(step, x0,
-    result), if given, is called with every step's solution."""
+                    stop_requested=lambda: False, record=None, accuracy=True, run=0):
+    """One solver's full MPC loop on scenario, logged into logger with run id
+    `run`. If accuracy, reference is a Reference, or None if name is the
+    reference solver itself (its own results are the reference); without
+    accuracy no reference is solved (accuracy columns empty, ref_success
+    False, filled in later from the accuracy pass). An exception stops this
+    loop only; KeyboardInterrupt propagates. tick() is called after every
+    step; the loop ends before the next step once stop_requested() is true.
+    record(step, x0, result), if given, is called with every step's solution."""
     cold = warm = None
     try:
         with quiet(silent):
@@ -303,8 +333,11 @@ def run_solver_loop(scenario, n_steps, name, meta, problem, reference, logger, s
                 solver = warm
                 ws = WarmStart(*problem.shifted_warm_start(prev.x_sol, prev.lam_g_sol, data.x0))
             result = solve(solver, problem, ws, silent)
-            ref = result if reference is None else reference.solve(problem, step, data.x0)
-            logger.log_step(scenario.name, step, name, result, ref, problem, ws is not None, solver.t_setup)
+            if not accuracy:
+                ref = None
+            else:
+                ref = result if reference is None else reference.solve(problem, step, data.x0)
+            logger.log_step(scenario.name, step, name, result, ref, problem, ws is not None, solver.t_setup, run)
             if record is not None:
                 record(step, data.x0, result)
             if tick is not None:
@@ -352,16 +385,23 @@ def _request_stop(signum, frame):
     _stop = True
 
 
+def task_label(task):
+    pname, name, run = task
+    return f"{pname} / {name} / " + ('accuracy pass' if run == ACCURACY else f'run {run}')
+
+
 def run_task(task, cfg, cpu, results):
-    """Worker process: the MPC loop of one (scenario, solver). Sends
-    ('tick', task) after every step and finally ('done', task, records,
-    status, elapsed) on the results queue, also when interrupted.
+    """Worker process: one MPC loop of (scenario, solver), the timed run `run`
+    or (run == ACCURACY) the accuracy pass with the reference solves and the
+    trajectories. Sends ('tick', task) after every step and finally ('done',
+    task, records, status, elapsed) on the results queue, also when interrupted.
 
     SIGINT only sets a flag that the loop checks between steps: CasADi turns
     an interrupt during a solve into an ordinary solver error, which the loop
     would otherwise treat as a failed solve and continue."""
     signal.signal(signal.SIGINT, _request_stop)
-    pname, name = task
+    pname, name, run = task
+    accuracy = run == ACCURACY
     if cpu is not None:
         os.sched_setaffinity(0, {cpu})
     t0 = time.time()
@@ -372,16 +412,17 @@ def run_task(task, cfg, cpu, results):
         problem = ParametricOcpQp(scenario.structure_data(), inf_bound=cfg['inf_bound'], name=pname)
         scenario.reset()
         problem.set_data(scenario.qp_data(0))  # solvers are built on the structure, with data loaded
-        if name != cfg['reference']:
+        if accuracy and name != cfg['reference']:
             with quiet(cfg['silent']):
                 reference = Reference(cfg['reference'], cfg['meta'], problem, cfg['silent'],
                                       cache=not scenario.closed_loop)
-        if cfg['trajectory_dir'] is not None:
+        if accuracy and cfg['trajectory_dir'] is not None:
             recorder = TrajectoryRecorder(scenario, name, problem)
         if not _stop:
             run_solver_loop(scenario, n_steps_of(scenario, cfg['steps']), name, cfg['meta'], problem,
                             reference, logger, cfg['silent'], tick=lambda: results.put(('tick', task)),
-                            stop_requested=lambda: _stop, record=recorder)
+                            stop_requested=lambda: _stop, record=recorder, accuracy=accuracy,
+                            run=run)
         if _stop:
             status = 'interrupted'
     except Exception:
@@ -413,7 +454,7 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
         while pending and slots and not interrupted:
             task = pending.pop(0)
             slot = slots.pop(0)
-            proc = ctx.Process(target=run_task, args=(task, cfg, slot, results), name=f'{task[0]}:{task[1]}')
+            proc = ctx.Process(target=run_task, args=(task, cfg, slot, results), name=task_label(task))
             proc.start()
             running[task] = (proc, slot)
 
@@ -427,7 +468,7 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
         proc.join()
         slots.append(slot)
         cpu = '' if slot is None else f' (cpu {slot})'
-        tqdm.write(f"{task[0]} / {task[1]}: {status}, {len(recs)} steps in {elapsed:.0f} s{cpu}")
+        tqdm.write(f"{task_label(task)}: {status}, {len(recs)} steps in {elapsed:.0f} s{cpu}")
         start_pending()
 
     def drain(timeout):
@@ -451,11 +492,11 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
                         running.pop(task)
                         slots.append(slot)
                         records[task] = []
-                        tqdm.write(f"{task[0]} / {task[1]}: CRASHED (exit code {proc.exitcode}), no results")
+                        tqdm.write(f"{task_label(task)}: CRASHED (exit code {proc.exitcode}), no results")
                         start_pending()
             if deadline is not None and time.time() > deadline:
                 for task, (proc, _) in running.items():
-                    tqdm.write(f"{task[0]} / {task[1]}: did not stop, terminating it (results lost)")
+                    tqdm.write(f"{task_label(task)}: did not stop, terminating it (results lost)")
                     proc.terminate()
                     proc.join()
                     records[task] = []
@@ -489,6 +530,46 @@ def combine(loggers, reference):
                 local_to_combined[record['problem']] = combined.problem_idx
             combined.records.append(dict(record, problem=local_to_combined[record['problem']]))
     return combined
+
+
+ACCURACY_FIELDS = ('rel_err_norm', 'rel_obj_diff', 'ref_success')
+
+
+def fill_accuracy(timed, accuracy):
+    """Copy the accuracy columns of the accuracy pass into the timed-run records
+    (in place) where a run's solution of a step is the accuracy pass's one (same
+    objective to SAME_SOLUTION_RTOL); set same_as_accuracy_run. Returns
+    {solver: number of records that differ}."""
+    by_key = {(r['solver'], r['mpc_step']): r for r in accuracy}
+    differ = {}
+    for r in timed:
+        a = by_key.get((r['solver'], r['mpc_step']))
+        same = (a is not None and r['obj_val'] is not None and a['obj_val'] is not None
+                and bool(np.isclose(r['obj_val'], a['obj_val'], rtol=SAME_SOLUTION_RTOL, atol=0.0)))
+        r['same_as_accuracy_run'] = same
+        if same:
+            for field in ACCURACY_FIELDS:
+                r[field] = a[field]
+        else:
+            differ[r['solver']] = differ.get(r['solver'], 0) + 1
+    return differ
+
+
+def save_logs(raw, averaged, name):
+    """CSV of all runs (raw records) and the summary of the run averages."""
+    # Logger.save writes the CSV and the summary of the same records: save the
+    # averages, then overwrite their CSV with the records of all runs
+    csv_path, summary_path = averaged.save(log_dir=LOG_DIR, name=name)
+    raw.to_csv(csv_path)
+    return csv_path
+
+
+def mpc_logger(records, reference):
+    logger = MpcLogger(reference_solver=reference)
+    logger.records = list(records)
+    if logger.records:
+        logger.problem_idx = max(r['problem'] for r in logger.records)
+    return logger
 
 
 def save_plots(logger, name, timestamp):
@@ -529,12 +610,17 @@ def main():
     unknown = [s for s in solvers + [args.reference] if s not in meta['solver_opts'] and
                s not in meta['casadi_interface_type']]
     assert not unknown, f"unknown solvers: {unknown}"
+    assert args.runs >= 1, "--runs must be at least 1"
 
     cfg = dict(meta=meta, reference=args.reference, horizon=args.horizon, steps=args.steps,
                inf_bound=args.inf_bound, silent=not args.verbose,
                trajectory_dir=None if args.no_trajectories else LOG_DIR / f'trajectories_{timestamp}')
-    # the longest tasks first (atlas, then the ipopt solvers), so they do not end up last
-    tasks = [(p, s) for p in problems for s in sorted(solvers, key=lambda s: 'ipopt' not in s)]
+    # the longest tasks first, so they do not end up last: the accuracy passes (they also
+    # solve the reference), then the timed runs, run by run; within those atlas first, then
+    # the ipopt solvers
+    by_length = [(p, s) for p in problems for s in sorted(solvers, key=lambda s: 'ipopt' not in s)]
+    tasks = [(p, s, ACCURACY) for p, s in by_length] + \
+        [(p, s, run) for run in range(args.runs) for p, s in by_length]
     total_steps = 0
     for pname in problems:
         scenario = make_scenario(pname, args.horizon)
@@ -542,7 +628,7 @@ def main():
         if args.steps is not None and n < args.steps:
             print(f"WARNING: {pname} supports at most {n} steps, using {n}")
         print(f"{scenario.describe()}: {n} MPC steps per solver")
-        total_steps += n * len(solvers)
+        total_steps += n * len(solvers) * (args.runs + 1)
     cpus = None if args.no_pin else physical_cpus()
     jobs = args.jobs or (len(cpus) if cpus else os.cpu_count())
     jobs = max(1, min(jobs, len(tasks)))
@@ -551,6 +637,7 @@ def main():
         cpus = None
     print(f"Solvers: {solvers}")
     print(f"Reference: {args.reference}")
+    print(f"Timed runs per (scenario, solver): {args.runs}, plus one accuracy pass")
     print(f"{len(tasks)} tasks, {jobs} at a time" + ("" if cpus is None else ", one physical core each"))
 
     t0 = time.time()
@@ -559,32 +646,42 @@ def main():
     if cfg['trajectory_dir'] is not None:
         print(f"Trajectories: {cfg['trajectory_dir']}")
 
-    loggers = []
+    raw_loggers, avg_loggers = [], []
     for pname in problems:
-        logger = MpcLogger(reference_solver=args.reference)
-        for s in solvers:  # in --solvers order
-            logger.records.extend(records.get((pname, s), []))
-        if not logger.records:
-            print(f"{pname}: nothing to save")
+        # in --solvers order
+        accuracy = [r for s in solvers for r in records.get((pname, s, ACCURACY), [])]
+        timed = [r for s in solvers for run in range(args.runs) for r in records.get((pname, s, run), [])]
+        if accuracy:
+            csv_path, _ = mpc_logger(accuracy, args.reference).save(log_dir=LOG_DIR,
+                                                                    name=f'{pname}_{timestamp}_accuracy')
+            print(f"\nLogged the {pname} accuracy pass to {csv_path}")
+        if not timed:
+            print(f"{pname}: no timed runs to save")
             continue
-        logger.problem_idx = max(r['problem'] for r in logger.records)
-        loggers.append(logger)
-        csv_path, _ = logger.save(log_dir=LOG_DIR, name=f'{pname}_{timestamp}')
-        print(f"\nLogged {pname} to {csv_path}")
-        print(f"\n=== {pname}: summary ===")
-        logger.print_summary()
-        logger.print_all_error_messages()
+        differ = fill_accuracy(timed, accuracy)
+        if differ:
+            print(f"WARNING: {pname}: steps whose solution differs from the accuracy pass "
+                  f"(no accuracy columns): {differ}")
+        raw = mpc_logger(timed, args.reference)
+        averaged = mpc_logger(average_records(timed), args.reference)
+        raw_loggers.append(raw)
+        avg_loggers.append(averaged)
+        csv_path = save_logs(raw, averaged, f'{pname}_{timestamp}')
+        print(f"Logged {pname} ({args.runs} runs) to {csv_path}")
+        print(f"\n=== {pname}: summary (averaged over the runs per MPC step) ===")
+        averaged.print_summary()
+        raw.print_all_error_messages()
         if not args.no_plots and not interrupted:
-            save_plots(logger, pname, timestamp)
+            save_plots(averaged, pname, timestamp)
 
-    if len(loggers) > 1:
-        combined = combine(loggers, args.reference)
-        csv_path, _ = combined.save(log_dir=LOG_DIR, name=f'combined_{timestamp}')
+    if len(raw_loggers) > 1:
+        combined_avg = combine(avg_loggers, args.reference)
+        csv_path = save_logs(combine(raw_loggers, args.reference), combined_avg, f'combined_{timestamp}')
         print(f"\nLogged combined results to {csv_path}")
-        print("\n=== Combined summary ===")
-        combined.print_summary()
+        print("\n=== Combined summary (averaged over the runs per MPC step) ===")
+        combined_avg.print_summary()
         if not args.no_plots and not interrupted:
-            save_plots(combined, 'combined', timestamp)
+            save_plots(combined_avg, 'combined', timestamp)
 
 
 if __name__ == '__main__':
