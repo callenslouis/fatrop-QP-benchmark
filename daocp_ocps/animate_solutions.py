@@ -48,10 +48,12 @@ if ffmpeg is missing or with --format gif).
 Usage (from the repository root, inside the container):
     python3 daocp_ocps/animate_solutions.py                     # latest run
     python3 daocp_ocps/animate_solutions.py daocp_ocps/logs/trajectories_<stamp>
+    python3 daocp_ocps/animate_solutions.py run_<stamp>.tar.gz       # a run archive
     python3 daocp_ocps/animate_solutions.py --scenarios go2 --tol 0.05 --stride 2
 """
 
 import argparse
+import contextlib
 import multiprocessing
 import shutil
 import sys
@@ -77,6 +79,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from daocp_ocps.problems import PROBLEMS  # noqa: E402
+from daocp_ocps.run_archive import find_trajectory_dir, is_archive, latest_archive, open_run, run_tag  # noqa: E402
 from daocp_ocps.problems import go2 as go2_model  # noqa: E402
 from daocp_ocps.problems import quadrotor as quad_model  # noqa: E402
 from daocp_ocps.problems import quadrotor_agile as agile_model  # noqa: E402
@@ -132,12 +135,16 @@ def load_run(path):
         Run(str(d['solver']), d['x0'], X, U, d['success'].astype(bool))
 
 
-def latest_trajectory_dir():
+def default_input():
+    """The latest trajectories_* directory in LOG_DIR, else the latest run archive."""
     dirs = sorted((p for p in LOG_DIR.glob('trajectories_*') if p.is_dir()), key=lambda p: p.stat().st_mtime)
-    if not dirs:
-        sys.exit(f"No trajectories_* directory in {LOG_DIR}: run run_daocp_benchmark.py first "
-                 f"(without --no-trajectories).")
-    return dirs[-1]
+    if dirs:
+        return dirs[-1]
+    archive = latest_archive(LOG_DIR, Path.cwd())
+    if archive is None:
+        sys.exit(f"No trajectories_* directory or run_*.tar.gz in {LOG_DIR} or the current directory: "
+                 f"run run_daocp_benchmark.py first (without --no-trajectories).")
+    return archive
 
 
 def relative_deviation(a, b):
@@ -922,7 +929,8 @@ def _worker(job):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('directory', nargs='?', type=Path,
-                    help="trajectories_<stamp> directory of run_daocp_benchmark (default: the latest)")
+                    help="trajectories_<stamp> directory or run archive run_<stamp>.tar.gz of "
+                         "run_daocp_benchmark (default: the latest directory, else the latest archive)")
     ap.add_argument('--scenarios', nargs='+', help="only these scenarios (default: all in the directory)")
     ap.add_argument('--reference', default=REFERENCE_SOLVER, help="reference solver (default: %(default)s)")
     ap.add_argument('--tol', type=float, default=1e-2,
@@ -941,7 +949,23 @@ def main(argv=None):
                     help="atlas / quadruped_arm: the state-space bars instead of the robot view")
     args = ap.parse_args(argv)
 
-    directory = args.directory or latest_trajectory_dir()
+    source = args.directory or default_input()
+    with contextlib.ExitStack() as stack:
+        if is_archive(source):
+            root = stack.enter_context(open_run(source, lambda name: 'trajectories_' in name))
+            directory = find_trajectory_dir(root)
+            if directory is None:
+                sys.exit(f"{source}: no trajectories in the archive (run with --no-trajectories?)")
+            tag = run_tag(source)
+            print(f"Trajectories: {source} ({directory.name})")
+        else:
+            directory = source
+            tag = directory.name.removeprefix('trajectories_')
+            print(f"Trajectories: {directory}")
+        animate_all(directory, tag, args)
+
+
+def animate_all(directory, tag, args):
     files = {}
     for f in sorted(directory.glob('*__*.npz')):
         files.setdefault(f.name.split('__')[0], []).append(f)
@@ -949,9 +973,7 @@ def main(argv=None):
     missing = [s for s in scenarios if s not in files]
     if missing:
         sys.exit(f"No trajectories for {missing} in {directory}")
-    tag = directory.name.removeprefix('trajectories_')
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Trajectories: {directory}")
 
     jobs = [(s, files[s], args, tag) for s in scenarios]
     n_proc = max(1, min(args.jobs or len(jobs), len(jobs)))
@@ -960,7 +982,7 @@ def main(argv=None):
     else:
         pool = multiprocessing.get_context('fork').Pool(n_proc)
         reports = pool.imap(_worker, jobs)
-    for report in reports:
+    for report in reports:  # all done before an extracted archive is removed
         print(report, flush=True)
 
 

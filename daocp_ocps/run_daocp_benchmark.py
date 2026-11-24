@@ -57,6 +57,10 @@ Trajectories (unless --no-trajectories, for animate_solutions.py):
          daocp_ocps/logs/trajectories_<timestamp>_<pid>/<scenario>__<solver>.npz
          per MPC step: the plant state x0, the solution vector w (float32, in
          ParametricOcpQp order, NaN if none) and the success flag
+Archive (unless --no-archive): daocp_ocps/logs/run_<timestamp>_<pid>.tar.gz,
+         one file with everything above of this run (logs, figures,
+         trajectories) plus command_<timestamp>_<pid>.txt (the command line); the files
+         themselves are kept
 
 Run from fatrop-QP-benchmark (inside the container), e.g.
     python3 daocp_ocps/run_daocp_benchmark.py                        # everything
@@ -65,8 +69,11 @@ Run from fatrop-QP-benchmark (inside the container), e.g.
 """
 
 import argparse
+import io
 import os
+import shlex
 import sys
+import tarfile
 import time
 import traceback
 from datetime import datetime
@@ -169,6 +176,11 @@ def parse_args():
     p.add_argument('--no-trajectories', action='store_true',
                    help='do not save the per-step solutions (for animate_solutions.py)')
     p.add_argument('--verbose', action='store_true', help='do not silence the solvers')
+    p.add_argument('--no-archive', action='store_true',
+                   help='do not pack the logs, figures and trajectories of the run into one .tar.gz')
+    p.add_argument('--progress', choices=('full', 'scenario'), default='full',
+                   help="progress bars: total, per scenario and per solver ('full'), or without the "
+                        "per-solver bars ('scenario'); only the total bar without a terminal")
     return p.parse_args()
 
 
@@ -441,7 +453,72 @@ def run_task(task, cfg, cpu, results):
     results.put(('done', task, logger.records, status, time.time() - t0))
 
 
-def run_tasks(tasks, cfg, jobs, cpus, total_steps):
+class Progress:
+    """Progress bars over the MPC steps of all tasks: one in total, one per
+    scenario and (detail 'full') one per solver; each shows its tasks done /
+    running. A task that ends early (loop stopped, crashed) takes its missing
+    steps off its bars' totals. Without a terminal (output redirected) only
+    the total bar is shown, refreshed every 30 s."""
+
+    def __init__(self, tasks, steps_per_scenario, detail='full'):
+        self.expected = {t: steps_per_scenario[t[0]] for t in tasks}
+        self.ticked = {t: 0 for t in tasks}
+        tty = sys.stderr.isatty()
+        groups = [('all', 'all tasks')]
+        if tty:
+            groups += [('scenario', p) for p in dict.fromkeys(t[0] for t in tasks)]
+            if detail == 'full':
+                groups += [('solver', s) for s in dict.fromkeys(t[1] for t in tasks)]
+        width = max(len(label) for _, label in groups)
+        self.bars, self.counts = {}, {}
+        for pos, (kind, label) in enumerate(groups):
+            members = [t for t in tasks if (kind, label) in self._keys(t)]
+            total = sum(self.expected[t] for t in members)
+            self.bars[(kind, label)] = tqdm(total=total, desc=label.ljust(width), position=pos, leave=True,
+                                            smoothing=0.05, unit='step', dynamic_ncols=True,
+                                            mininterval=0.2 if tty else 30)
+            self.counts[(kind, label)] = {'tasks': len(members), 'done': 0, 'running': 0}
+            self._postfix((kind, label))
+
+    @staticmethod
+    def _keys(task):
+        return [('all', 'all tasks'), ('scenario', task[0]), ('solver', task[1])]
+
+    def _each(self, task):
+        return [(k, self.bars[k]) for k in self._keys(task) if k in self.bars]
+
+    def _postfix(self, key):
+        c = self.counts[key]
+        self.bars[key].set_postfix_str(f"tasks {c['done']}/{c['tasks']} done, {c['running']} running",
+                                       refresh=False)
+
+    def started(self, task):
+        for key, _ in self._each(task):
+            self.counts[key]['running'] += 1
+            self._postfix(key)
+
+    def tick(self, task):
+        self.ticked[task] += 1
+        for _, bar in self._each(task):
+            bar.update(1)
+
+    def finished(self, task):
+        missing = max(self.expected[task] - self.ticked[task], 0)
+        for key, bar in self._each(task):
+            c = self.counts[key]
+            c['running'] -= 1
+            c['done'] += 1
+            if missing:
+                bar.total -= missing
+            self._postfix(key)
+            bar.refresh()
+
+    def close(self):
+        for bar in self.bars.values():
+            bar.close()
+
+
+def run_tasks(tasks, cfg, jobs, cpus, steps_per_scenario, progress_detail='full'):
     """Run tasks in worker processes, at most jobs at a time (pinned to cpus
     if given). Returns ({task: records}, interrupted)."""
     ctx = multiprocessing.get_context('fork')
@@ -451,7 +528,7 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
     running = {}  # task -> (process, slot)
     records = {}
     interrupted = False
-    bar = tqdm(total=total_steps, desc='MPC steps (all tasks)', smoothing=0.05)
+    progress = Progress(tasks, steps_per_scenario, progress_detail)
 
     def start_pending():
         while pending and slots and not interrupted:
@@ -460,16 +537,18 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
             proc = ctx.Process(target=run_task, args=(task, cfg, slot, results), name=task_label(task))
             proc.start()
             running[task] = (proc, slot)
+            progress.started(task)
 
     def handle(msg):
         if msg[0] == 'tick':
-            bar.update(1)
+            progress.tick(msg[1])
             return
         _, task, recs, status, elapsed = msg
         records[task] = recs
         proc, slot = running.pop(task)
         proc.join()
         slots.append(slot)
+        progress.finished(task)
         cpu = '' if slot is None else f' (cpu {slot})'
         tqdm.write(f"{task_label(task)}: {status}, {len(recs)} steps in {elapsed:.0f} s{cpu}")
         start_pending()
@@ -495,6 +574,7 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
                         running.pop(task)
                         slots.append(slot)
                         records[task] = []
+                        progress.finished(task)
                         tqdm.write(f"{task_label(task)}: CRASHED (exit code {proc.exitcode}), no results")
                         start_pending()
             if deadline is not None and time.time() > deadline:
@@ -503,6 +583,7 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
                     proc.terminate()
                     proc.join()
                     records[task] = []
+                    progress.finished(task)
                 running.clear()
         except KeyboardInterrupt:
             if interrupted:
@@ -514,7 +595,7 @@ def run_tasks(tasks, cfg, jobs, cpus, total_steps):
                 if proc.is_alive():
                     os.kill(proc.pid, signal.SIGINT)
             deadline = time.time() + 120
-    bar.close()
+    progress.close()
     return records, interrupted
 
 
@@ -600,6 +681,30 @@ def save_plots(logger, name, timestamp):
             plt.close('all')
 
 
+def archive_run(timestamp, command=None):
+    """Pack every file of this run (logs, figures, trajectories: all names
+    contain timestamp) into LOG_DIR/run_<timestamp>.tar.gz, paths relative to
+    the repository root, plus the command line (default: this process's; pass
+    the text when archiving an earlier run). Returns the archive path, or None
+    if there is nothing to pack."""
+    root = HERE.parent
+    path = LOG_DIR / f'run_{timestamp}.tar.gz'
+    members = sorted(p for d in (LOG_DIR, OUTPUT_DIR) if d.exists()
+                     for p in d.glob(f'*{timestamp}*') if p != path)
+    if not members:
+        return None
+    if command is None:
+        command = 'python3 ' + ' '.join(shlex.quote(a) for a in sys.argv)
+    command = (command.rstrip('\n') + '\n').encode()
+    with tarfile.open(path, 'w:gz') as tar:
+        info = tarfile.TarInfo(str((LOG_DIR / f'command_{timestamp}.txt').relative_to(root)))
+        info.size, info.mtime = len(command), time.time()
+        tar.addfile(info, io.BytesIO(command))
+        for p in members:
+            tar.add(p, arcname=str(p.relative_to(root)))
+    return path
+
+
 def main():
     args = parse_args()
     # unique per run (pid: runs started in the same second do not overwrite each other)
@@ -624,14 +729,14 @@ def main():
     by_length = [(p, s) for p in problems for s in sorted(solvers, key=lambda s: 'ipopt' not in s)]
     tasks = [(p, s, ACCURACY) for p, s in by_length] + \
         [(p, s, run) for run in range(args.runs) for p, s in by_length]
-    total_steps = 0
+    steps_per_scenario = {}
     for pname in problems:
         scenario = make_scenario(pname, args.horizon)
         n = n_steps_of(scenario, args.steps)
         if args.steps is not None and n < args.steps:
             print(f"WARNING: {pname} supports at most {n} steps, using {n}")
         print(f"{scenario.describe()}: {n} MPC steps per solver")
-        total_steps += n * len(solvers) * (args.runs + 1)
+        steps_per_scenario[pname] = n
     cpus = None if args.no_pin else physical_cpus()
     jobs = args.jobs or (len(cpus) if cpus else os.cpu_count())
     jobs = max(1, min(jobs, len(tasks)))
@@ -644,7 +749,7 @@ def main():
     print(f"{len(tasks)} tasks, {jobs} at a time" + ("" if cpus is None else ", one physical core each"))
 
     t0 = time.time()
-    records, interrupted = run_tasks(tasks, cfg, jobs, cpus, total_steps)
+    records, interrupted = run_tasks(tasks, cfg, jobs, cpus, steps_per_scenario, args.progress)
     print(f"All tasks: {time.time() - t0:.0f} s")
     if cfg['trajectory_dir'] is not None:
         print(f"Trajectories: {cfg['trajectory_dir']}")
@@ -685,6 +790,14 @@ def main():
         combined_avg.print_summary()
         if not args.no_plots and not interrupted:
             save_plots(combined_avg, 'combined', timestamp)
+
+    if not args.no_archive:
+        try:
+            path = archive_run(timestamp)
+            if path is not None:
+                print(f"\nArchive of this run: {path} ({path.stat().st_size / 2**20:.0f} MB)")
+        except Exception:  # the files themselves are saved already
+            print(f"WARNING: archiving the run failed:\n{traceback.format_exc()}")
 
 
 if __name__ == '__main__':

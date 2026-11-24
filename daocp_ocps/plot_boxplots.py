@@ -34,13 +34,20 @@ solve are left out of the medians and boxplots, the tables mark the solvers
 concerned with a dagger and list the counts in a footnote, and the
 time_vs_step lines have a gap there.
 
+Input: log CSVs, or the archive run_<stamp>.tar.gz of a run (its combined log,
+else its per-scenario logs, are read from it directly). Default: the latest
+combined log in daocp_ocps/logs, else the latest run_*.tar.gz there or in the
+current directory.
+
 Usage (from fatrop-QP-benchmark; needs a LaTeX installation, or --no-usetex):
     python3 daocp_ocps/plot_boxplots.py                       # latest combined log
     python3 daocp_ocps/plot_boxplots.py daocp_ocps/logs/combined_<stamp>.csv
+    python3 daocp_ocps/plot_boxplots.py run_<stamp>.tar.gz
     python3 daocp_ocps/plot_boxplots.py --solvers fatrop fatrop-qp daocp hpipm-speed
 """
 
 import argparse
+import contextlib
 import importlib.util
 import math
 import sys
@@ -61,6 +68,7 @@ OUT_DIR = HERE / 'output-thesis'
 POST_PROCESSING = HERE.parent / 'benchmark_suite' / 'post_processing'
 
 sys.path.insert(0, str(HERE))  # run_averaging.py, without the daocp_ocps package (CasADi)
+from run_archive import find_logs, is_archive, latest_archive, open_run  # noqa: E402
 from run_averaging import average_over_runs, number_of_runs  # noqa: E402
 
 
@@ -188,11 +196,34 @@ def label(solver):
     return LABELS.get(solver, solver)
 
 
-def latest_combined_log():
+def default_input():
+    """The latest combined log in LOG_DIR, else the latest run archive."""
     logs = sorted(LOG_DIR.glob('combined_*.csv'), key=lambda p: p.stat().st_mtime)
-    if not logs:
-        sys.exit(f"No combined_*.csv in {LOG_DIR}; pass a log file.")
-    return logs[-1]
+    if logs:
+        return logs[-1]
+    archive = latest_archive(LOG_DIR, Path.cwd())
+    if archive is None:
+        sys.exit(f"No combined_*.csv or run_*.tar.gz in {LOG_DIR} or the current directory; "
+                 f"pass a log file or a run archive.")
+    return archive
+
+
+def resolve_logs(inputs, stack):
+    """The CSV paths to read and a description of the source: archives are
+    extracted (their CSVs only) for the lifetime of stack."""
+    paths, names = [], []
+    for item in inputs:
+        if is_archive(item):
+            root = stack.enter_context(open_run(item, lambda name: name.endswith('.csv')))
+            found = find_logs(root)
+            if not found:
+                sys.exit(f"{item}: no log CSVs in the archive")
+            paths += found
+            names.append(f"{item.name} ({', '.join(p.name for p in found)})")
+        else:
+            paths.append(item)
+            names.append(item.name)
+    return paths, ', '.join(names)
 
 
 def load(paths, run_average='mean'):
@@ -453,7 +484,8 @@ def legend_elements(solvers):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('logs', nargs='*', type=Path,
-                    help="log CSV(s) of run_daocp_benchmark (default: the latest combined_*.csv)")
+                    help="log CSV(s) or run archive(s) run_<stamp>.tar.gz of run_daocp_benchmark "
+                         "(default: the latest combined_*.csv, else the latest archive)")
     ap.add_argument('--scenarios', nargs='+', choices=list(PROBLEMS), default=None,
                     help="problems, in this order (default: all in the log, in PROBLEMS order)")
     ap.add_argument('--solvers', nargs='+', default=SOLVERS,
@@ -466,9 +498,9 @@ def main(argv=None):
     ap.add_argument('--no-usetex', action='store_true', help="matplotlib text instead of LaTeX (no TeX install)")
     args = ap.parse_args(argv)
 
-    paths = args.logs or [latest_combined_log()]
-    df, n_runs = load(paths, args.run_average)
-    source = ', '.join(p.name for p in paths)
+    with contextlib.ExitStack() as stack:
+        paths, source = resolve_logs(args.logs or [default_input()], stack)
+        df, n_runs = load(paths, args.run_average)
     in_log = set(df['scenario'])
     scenarios = [sc for sc in (args.scenarios or PROBLEMS) if sc in in_log]
     unknown = in_log - set(PROBLEMS) - IGNORED_PROBLEMS
