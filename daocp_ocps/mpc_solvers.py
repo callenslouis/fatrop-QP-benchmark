@@ -7,7 +7,8 @@ of `problem`; `solver.solve(problem, warm_start)` then solves the problem's
 current data (problem.set_data) without rebuilding anything:
   - qpsol solvers: one qpsol on (w, p) -> called with p, lbg, ubg (+ x0, lam_g0)
   - 'opti' / 'nlpsol' solvers (ipopt): one nlpsol on (w, p), as Opti would build it
-  - hpipm-* (acados): one AcadosOcpQpSolver; the problem's AcadosOcpQp is
+  - hpipm-* (acados): one AcadosOcpQpSolver; the problem's AcadosOcpQp (bounds
+    as box bounds, x0 as equality bounds, see parametric_ocp_qp.py) is
     rewritten into its qp_in before every solve (outside of the timed region)
 
 `warm` selects the options, as the 'zero' / 'warm' modes of SolverSuite: the
@@ -209,17 +210,34 @@ class MpcAcadosSolver(_MpcMixin, AcadosSolver):
         if self.return_status != 'SOLVER_RET_SUCCESS':
             self.err_msg = self.return_status
 
+    def hpipm_warm_start(self, problem, warm_start):
+        """WarmStart.hpipm_stages on the rows in problem.rows order (all as general
+        rows, problem.acados_rows), then lam / t reordered into HPIPM's layout
+        [lower; upper] of [box bounds; general rows] (problem.hpipm_pos)."""
+        rv = problem.acados_rows
+        ws = warm_start.hpipm_stages(problem.sampler, rv.lg, rv.ug, rv.C, rv.D)
+        for field in ('lam', 't'):
+            for k, v in enumerate(ws[field]):
+                n = len(problem.rows[k])
+                out = np.empty(2 * n)
+                out[problem.hpipm_pos[k]] = v[:n]
+                out[n + problem.hpipm_pos[k]] = v[n:]
+                ws[field][k] = out
+        return ws
+
     def _casadi_lam_g(self, problem):
         """HPIPM multipliers -> CasADi lam_g (inverse of WarmStart.hpipm_stages):
-        lam_dyn = -pi, a row's signed multiplier = lam_ug - lam_lg (lam per stage
-        is [lg rows, ug rows], no box bounds, no slacks)."""
+        lam_dyn = -pi, a row's signed multiplier = lam_upper - lam_lower (lam per
+        stage is [lower; upper] of [box bounds; general rows], problem.hpipm_pos,
+        no slacks)."""
         parts = []
         for k in range(problem.N + 1):
             if k < problem.N:
                 parts.append(-self.solver.get(k, 'pi'))
             n = len(problem.rows[k])
             lam = self.solver.get(k, 'lam', unique_duals=False)
-            parts.append(lam[n:2 * n] - lam[:n])
+            pos = problem.hpipm_pos[k]
+            parts.append(lam[n + pos] - lam[pos])
         return np.concatenate(parts)
 
     def close(self):

@@ -391,9 +391,7 @@ class AcadosSolver(SolverBase):
         QP has no pi); partial condensing with cond_N < N keeps the pi of each
         block's last stage only.
         """
-        ws = warm_start.hpipm_stages(opti_generator.sampler, opti_generator.ocp_acados.lg,
-                                     opti_generator.ocp_acados.ug, opti_generator.ocp_acados.C,
-                                     opti_generator.ocp_acados.D)
+        ws = self.hpipm_warm_start(opti_generator, warm_start)
         N = len(ws['x']) - 1
         # ux of a stage is [u, x] (no slacks)
         ux = [np.concatenate([ws['u'][k], ws['x'][k]]) if k < N else ws['x'][N] for k in range(N + 1)]
@@ -426,6 +424,12 @@ class AcadosSolver(SolverBase):
                 self.warm_start_used = 'dual'
             else:
                 opts_set('keep_primal_guess', c_int(1))
+
+    def hpipm_warm_start(self, opti_generator, warm_start):
+        """The warm start in HPIPM's per-stage layout (WarmStart.hpipm_stages);
+        the generators here put every constraint in the general rows."""
+        qp = opti_generator.ocp_acados
+        return warm_start.hpipm_stages(opti_generator.sampler, qp.lg, qp.ug, qp.C, qp.D)
 
     @staticmethod
     def free_acados_solver(solver):

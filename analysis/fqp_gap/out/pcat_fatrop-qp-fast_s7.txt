@@ -1,0 +1,11 @@
+fatrop: 9728 samples below root, 208.4 us/it
+  init                                       2.2%       4.6 us/it
+  copy const H/J into buffers                3.6%       7.5 us/it
+  Riccati: factorize + predictor solve      49.6%     103.4 us/it
+  Riccati: corrector solve                  13.2%      27.6 us/it
+  KKT reduce/expand (slacks, bound duals)    4.9%      10.3 us/it
+  residuals (g, grad, J^T lam)              11.1%      23.0 us/it
+  step length                                1.8%       3.8 us/it
+  mu, mu_aff, dual-bound safeguard           5.1%      10.7 us/it
+  iterate update                             2.8%       5.9 us/it
+  rest (rhs assembly, Dx/De, conv. test)     5.6%      11.6 us/it
