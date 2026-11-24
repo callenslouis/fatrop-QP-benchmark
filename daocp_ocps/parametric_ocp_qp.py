@@ -22,8 +22,19 @@ AcadosSolver.set_initial_iterate and the Logger work as is):
     [equalities, inequalities]. Constraint rows of a stage, before the eq/ineq
     split, are: x0 rows (k = 0), state bounds (k >= 1), input bounds (k < N),
     general rows
-  - ocp_acados: the equivalent AcadosOcpQp (rows [eq; ineq] as general
-    constraints, masks for infinite bounds), updated in place by set_data()
+  - ocp_acados: the equivalent AcadosOcpQp, updated in place by set_data():
+    x0 rows, state bounds and input bounds as box bounds (idxb, u bounds before
+    x bounds), the x0 rows marked as equalities (idxe), so that acados lets
+    HPIPM eliminate x_0 (d_ocp_qp_reduce_eq_dof) instead of treating it as two
+    inequalities with zero distance between them, which costs HPIPM about
+    twice the iterations; general rows as general constraints; masks for
+    infinite bounds. Other rows with lb == ub stay inequalities with zero
+    distance between their bounds for HPIPM (acados marks only x bounds as
+    equalities and only eliminates them at stage 0).
+    hpipm_pos[k][r] is the position of row r of self.rows[k] among HPIPM's
+    stage-k constraints [box; general] (its lam / t are [lower; upper] of those)
+    and acados_rows (lg, ug, C, D per stage, rows in self.rows order, all as
+    general rows) the layout WarmStart.hpipm_stages expects
 
 `shifted_warm_start()` turns the solution of the previous MPC step into the
 initial guess of the current one: primal and multipliers shifted by one stage
@@ -115,6 +126,24 @@ class ParametricOcpQp:
             self.rows.append(eq + ineq)
             self.n_eq.append(len(eq))
 
+        # ---- HPIPM layout per stage: box rows (u bounds, then x0 rows / x bounds, by
+        # index) and general rows; hpipm_pos[k][r]: position of row r in [box; general] ----
+        self.hpipm_pos, self._box, self._gen = [], [], []
+        for k in range(N + 1):
+            rows = self.rows[k]
+            box_u = sorted((i, r) for r, (kind, i) in enumerate(rows) if kind == UB)
+            box_x = sorted((i, r) for r, (kind, i) in enumerate(rows) if kind in (X0, XB))
+            gen = [r for r, (kind, _) in enumerate(rows) if kind == GEN]
+            order = [r for _, r in box_u] + [r for _, r in box_x] + gen
+            pos = np.empty(len(rows), dtype=int)
+            pos[order] = np.arange(len(rows))
+            self.hpipm_pos.append(pos)
+            # (rows of the box bounds, their idxb into [u; x] of the stage, number of u bounds)
+            self._box.append(([r for _, r in box_u] + [r for _, r in box_x],
+                              np.array([i for i, _ in box_u] + [nu[k] + i for i, _ in box_x], dtype=int),
+                              len(box_u)))
+            self._gen.append(gen)
+
         # ---- symbolic QP ----
         self.p = ca.MX.sym('p', n_p)
         xx, uu, ww = [], [], []
@@ -152,6 +181,7 @@ class ParametricOcpQp:
             ng_ineq=np.array([len(r) - e for r, e in zip(self.rows, self.n_eq)], dtype=np.int64))
 
         self.ocp_acados = None
+        self.acados_rows = None
         self.data = None
         self.p_val = self.lbg = self.ubg = None
 
@@ -277,11 +307,12 @@ class ParametricOcpQp:
 
     def _update_acados(self):
         """AcadosOcpQp of the current data (created on first use, then updated in
-        place: the hpipm solvers keep a reference to it)."""
+        place: the hpipm solvers keep a reference to it), and acados_rows."""
         from acados_template import AcadosOcpQp  # lazy: only the hpipm solvers need acados
         d, N = self.data, self.N
         fresh = self.ocp_acados is None
         qp = AcadosOcpQp(N) if fresh else self.ocp_acados
+        rows_view = SimpleNamespace(lg=[], ug=[], C=[], D=[])
         ig = 0
         for k in range(N + 1):
             nx_k, nu_k = self.nx[k], self.nu[k]
@@ -293,6 +324,7 @@ class ParametricOcpQp:
             n_rows = len(self.rows[k])
             lo, hi = self.lbg[ig:ig + n_rows], self.ubg[ig:ig + n_rows]
             ig += n_rows
+            # all rows as general rows C x + D u (self.rows order), for the warm start
             C = np.zeros((n_rows, nx_k))
             D = np.zeros((n_rows, nu_k))
             for r, (kind, i) in enumerate(self.rows[k]):
@@ -304,15 +336,31 @@ class ParametricOcpQp:
                     C[r] = d.C[k][i]
                     if k < N:
                         D[r] = d.D[k][i]
-            qp.C[k] = C
+            lo_a = np.where(np.isfinite(lo), lo, -ACADOS_INFTY)
+            hi_a = np.where(np.isfinite(hi), hi, ACADOS_INFTY)
+            rows_view.lg.append(lo_a)
+            rows_view.ug.append(hi_a)
+            rows_view.C.append(C)
+            rows_view.D.append(D)
+
+            # HPIPM: box bounds [u bounds; x bounds] and the general rows
+            box, idxb, nbu = self._box[k]
+            gen = self._gen[k]
+            bu, bx = box[:nbu], box[nbu:]
+            qp.idxb[k] = idxb
+            qp.lbu[k], qp.ubu[k] = lo_a[bu], hi_a[bu]
+            qp.lbx[k], qp.ubx[k] = lo_a[bx], hi_a[bx]
+            qp.lbu_mask[k], qp.ubu_mask[k] = np.isfinite(lo[bu]).astype(float), np.isfinite(hi[bu]).astype(float)
+            qp.lbx_mask[k], qp.ubx_mask[k] = np.isfinite(lo[bx]).astype(float), np.isfinite(hi[bx]).astype(float)
+            qp.C[k] = C[gen]
             if k < N:
-                qp.D[k] = D
-            qp.lg[k] = np.where(np.isfinite(lo), lo, -ACADOS_INFTY)
-            qp.ug[k] = np.where(np.isfinite(hi), hi, ACADOS_INFTY)
-            qp.lg_mask[k] = np.isfinite(lo).astype(float)
-            qp.ug_mask[k] = np.isfinite(hi).astype(float)
+                qp.D[k] = D[gen]
+            qp.lg[k], qp.ug[k] = lo_a[gen], hi_a[gen]
+            qp.lg_mask[k], qp.ug_mask[k] = np.isfinite(lo[gen]).astype(float), np.isfinite(hi[gen]).astype(float)
             if fresh:
                 qp.idxs_rev[k] = -np.ones(n_rows, dtype=int)
+                if k == 0:  # the x0 rows: equality bounds, eliminated by acados / HPIPM
+                    qp.idxe[k] = np.array([p for p, r in enumerate(box) if self.rows[k][r][0] == X0], dtype=int)
             qp.Q[k] = d.Q[k]
             qp.q[k] = d.q[k]
             if k < N:
@@ -321,6 +369,7 @@ class ParametricOcpQp:
                 qp.S[k] = d.S[k]
         assert ig == self.n_g
         self.ocp_acados = qp
+        self.acados_rows = rows_view
 
     # ------------------------------------------------------------------
     # evaluation (interface of OcpQpGenerator, for the Logger)
