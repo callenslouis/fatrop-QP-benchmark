@@ -15,6 +15,17 @@ Views:
   quadrotor      3D: the figure-8 reference, the quadrotors (true size,
                  attitude from the state), their trails and predicted horizons;
                  side panels: position tracking error and total thrust over time
+  quadrotor_challenging,
+  quadrotor_daocp_worst
+                 3D: the ellipse reference, the quadrotors (enlarged, attitude
+                 from the quaternion, a stroke along the thrust axis scaled by
+                 the total thrust / m g), their trails (last lap) and predicted
+                 horizons; side panels: position tracking error and the largest
+                 rotor thrust of u_0 against the thrust limit and the
+                 reference's feedforward thrust. The recorded QP solutions are
+                 deltas of the RTI iterate: they are first turned into plant
+                 states and absolute predictions (Scenario.reconstruct), also
+                 for the deviation from the reference
   go2            3D, following the robot: body (roll, pitch, yaw), legs to the
                  scripted footholds (swing feet on an arc), ground reaction
                  forces u_0 (wide translucent strokes, 1 m per 300 N),
@@ -68,6 +79,7 @@ sys.path.insert(0, str(HERE.parent))
 from daocp_ocps.problems import PROBLEMS  # noqa: E402
 from daocp_ocps.problems import go2 as go2_model  # noqa: E402
 from daocp_ocps.problems import quadrotor as quad_model  # noqa: E402
+from daocp_ocps.problems import quadrotor_agile as agile_model  # noqa: E402
 
 LOG_DIR = HERE / 'logs'
 OUT_DIR = HERE / 'output'
@@ -326,6 +338,99 @@ class QuadrotorView:
                 arm.set_data_3d(*np.stack([rp[a], rp[b]]).T)
             for rotor, p in zip(rotors, rp):
                 rotor.set_data_3d(*(p + self.circle @ R.T).T)
+        self.panel.update(t)
+        self.panel2.update(t)
+
+
+class AgileQuadrotorView:
+    """quadrotor_challenging / quadrotor_daocp_worst (problems/quadrotor_agile.py); the
+    runs hold absolute values (see animate_scenario: Scenario.reconstruct)."""
+    dt = agile_model.TC
+    DRONE_SIZE = 0.09  # drawn arm length as a fraction of the ellipse's half-width
+
+    def __init__(self, fig, shown, scenario, N, closed_loop):
+        self.shown, self.sc = shown, scenario
+        c = scenario.traj
+        gs = fig.add_gridspec(2, 2, width_ratios=[1.6, 1], left=0.0, right=0.97, top=0.88, bottom=0.12,
+                              hspace=0.35, wspace=0.22)
+        ax = self.ax = fig.add_subplot(gs[:, 0], projection='3d')
+        style_3d(ax)
+        T = max(s.run.T for s in shown)
+        refs = [agile_model.reference_at(c, t * self.dt) for t in range(T)]
+        self.ref_x = np.array([r[0] for r in refs])
+        u_ff = np.array([r[1][0] for r in refs])  # per-rotor feedforward thrust (equal rotors)
+        lap = np.linspace(0.0, c['period'], 241)
+        ellipse = np.array([agile_model.reference_at(c, t)[0][0:3] for t in lap])
+        ax.plot(*ellipse.T, color=MUTED, linestyle='--', linewidth=1)
+        self.target, = ax.plot([], [], [], marker='o', markersize=5, color=MUTED, linestyle='none')
+        pad = 0.25 * c['rmax']
+        hx, hy = c['rmax'] + pad, c['rmin'] + pad
+        hz = 0.5 * hy
+        ax.set_xlim(-hx, hx)
+        ax.set_ylim(-hy, hy)
+        ax.set_zlim(c['altitude'] - hz, c['altitude'] + hz)
+        ax.set_box_aspect((hx, hy, hz), zoom=1.15)
+        ax.set_xlabel('x [m]', fontsize=8, color=TEXT_SECONDARY)
+        ax.set_ylabel('y [m]', fontsize=8, color=TEXT_SECONDARY)
+        ax.set_zlabel('z [m]', fontsize=8, color=TEXT_SECONDARY)
+        ax.view_init(elev=32, azim=-62)
+        scale = self.DRONE_SIZE * hx / agile_model.ARM
+        ax.text2D(0.02, 0.02, f"quadrotors drawn {scale:.0f}x enlarged; "
+                  f"{c['vmax']:g} m/s, {c['amax']:g} m/s$^2$", transform=ax.transAxes,
+                  fontsize=8, color=TEXT_SECONDARY)
+        # rotor positions in the body frame (rows of M_TAU: tau_x = y_i f_i, tau_y = -x_i f_i)
+        lx, ly = agile_model._LX, agile_model._LY
+        self.rotor_pos = scale * np.array([[ly, lx, 0], [ly, -lx, 0], [-ly, -lx, 0], [-ly, lx, 0]])
+        a = np.linspace(0, 2 * np.pi, 17)
+        self.circle = 0.4 * scale * agile_model.ARM * np.stack([np.cos(a), np.sin(a), np.zeros_like(a)], axis=1)
+        self.thrust_len = 1.0 * scale * agile_model.ARM / (agile_model.MASS * agile_model.GRAVITY)
+        self.n_trail = int(round(c['period'] / self.dt))
+        self.artists = []
+        for s in shown:
+            lw = 2.2 if s.is_ref else 1.6
+            trail, = ax.plot([], [], [], color=s.color, linewidth=1.0, alpha=0.7)
+            pred, = ax.plot([], [], [], color=s.color, linewidth=1.0, linestyle=':')
+            ls = '-' if s.is_ref else (0, (3, 2))  # dashed: the reference shows through
+            arms = [ax.plot([], [], [], color=s.color, linewidth=lw, linestyle=ls)[0] for _ in range(2)]
+            rotors = [ax.plot([], [], [], color=s.color, linewidth=1.0)[0] for _ in range(4)]
+            thrust, = ax.plot([], [], [], color=s.color, linewidth=3.0, alpha=0.35, solid_capstyle='butt')
+            self.artists.append((trail, pred, arms, rotors, thrust))
+
+        err = [np.linalg.norm(s.run.x0[:, 0:3] - self.ref_x[:s.run.T, 0:3], axis=1) for s in shown]
+        self.panel = TimePanel(fig.add_subplot(gs[0, 1]), shown, err, 'position error [m]', self.dt)
+        ax2 = fig.add_subplot(gs[1, 1])
+        self.panel2 = TimePanel(ax2, shown, [np.max(s.run.u0, axis=1) for s in shown],
+                                'largest rotor thrust [N]', self.dt, logy=False)
+        t = np.arange(T) * self.dt
+        ax2.plot(t, u_ff, color=MUTED, linestyle='--', linewidth=1.0, zorder=1)
+        ax2.axhline(agile_model.THRUST_MAX, color=FAIL, linestyle=':', linewidth=1.0, zorder=1)
+        ax2.text(1.0, agile_model.THRUST_MAX, 'limit', transform=ax2.get_yaxis_transform(), ha='right',
+                 va='bottom', fontsize=7, color=FAIL)
+        ax2.text(0.0, u_ff[0], ' reference feedforward', transform=ax2.get_yaxis_transform(),
+                 ha='left', va='bottom', fontsize=7, color=TEXT_SECONDARY)
+
+    def update(self, t):
+        self.target.set_data_3d(*self.ref_x[t:t + 1, 0:3].T)
+        for s, (trail, pred, arms, rotors, thrust) in zip(self.shown, self.artists):
+            j = step_of(s, t)
+            x = s.run.x0[max(0, j + 1 - self.n_trail):j + 1]
+            trail.set_data_3d(x[:, 0], x[:, 1], x[:, 2])
+            Xp = s.run.X[j]
+            pred.set_data_3d(Xp[:, 0], Xp[:, 1], Xp[:, 2])
+            xj = s.run.x0[j]
+            if not np.all(np.isfinite(xj)):
+                continue
+            c = xj[0:3]
+            R = agile_model.rotation(xj[3:7] / np.linalg.norm(xj[3:7]))
+            rp = c + self.rotor_pos @ R.T
+            for arm, (a, b) in zip(arms, ((0, 2), (1, 3))):
+                arm.set_data_3d(*np.stack([rp[a], rp[b]]).T)
+            for rotor, p in zip(rotors, rp):
+                rotor.set_data_3d(*(p + self.circle @ R.T).T)
+            u0 = s.run.u0[j]
+            if np.all(np.isfinite(u0)):
+                tip = c + R[:, 2] * self.thrust_len * np.sum(np.clip(u0, 0.0, None))
+                thrust.set_data_3d(*np.stack([c, tip]).T)
         self.panel.update(t)
         self.panel2.update(t)
 
@@ -723,7 +828,8 @@ class RobotView:
         self.panel2.update(t)
 
 
-VIEWS = {'quadrotor': QuadrotorView, 'go2': Go2View, 'atlas': RobotView, 'quadruped_arm': RobotView}
+VIEWS = {'quadrotor': QuadrotorView, 'go2': Go2View, 'atlas': RobotView, 'quadruped_arm': RobotView,
+         'quadrotor_challenging': AgileQuadrotorView, 'quadrotor_daocp_worst': AgileQuadrotorView}
 
 
 # ----------------------------------------------------------------------
@@ -735,6 +841,11 @@ def animate_scenario(scenario_name, files, args, tag):
     for f in files:
         sc_name, N, closed_loop, run = load_run(f)
         runs[run.solver] = run
+    scenario = PROBLEMS[scenario_name](N=N)
+    if hasattr(scenario, 'reconstruct'):
+        # recorded QP solutions are deltas of an iterate (quadrotor_agile): absolute values
+        for run in runs.values():
+            run.x0, run.X, run.U = scenario.reconstruct(run.x0, run.X, run.U)
     ref_name = args.reference if args.reference in runs else sorted(runs)[0]
     if ref_name != args.reference:
         print(f"{scenario_name}: no {args.reference} trajectory, using {ref_name} as the reference")
@@ -748,7 +859,6 @@ def animate_scenario(scenario_name, files, args, tag):
         mark = '' if dev < args.tol else '  <- drawn' if name in [s.run.solver for s in shown] else '  <- deviates'
         lines.append(f"  {name:22s} {dev_s:>18s} {n_fail:10d}  {T}{' (stopped)' if stopped else ''}{mark}")
 
-    scenario = PROBLEMS[scenario_name](N=N)
     fig = plt.figure(figsize=(13, 7.2), dpi=args.dpi)
     fig.patch.set_facecolor('white')
     view_cls = VIEWS.get(scenario_name, StateSpaceView)

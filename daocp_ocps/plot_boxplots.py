@@ -6,8 +6,10 @@ Output (default folder daocp_ocps/output-thesis, fixed file names so that the
   table_dimensions.tex      LaTeX tabular: problem dimensions
   table_timing.tex          LaTeX tabular: per problem and solver the median
                             t_algorithm [ms] and median number of iterations
-  time_vs_step_<problem>    t_algorithm per MPC step, one line per solver, with
-                            the legend right of the axes
+  time_vs_step_<problem>    t_algorithm per MPC step, one line per solver (no
+                            legend: see legend)
+  legend                    the solver legend of the time_vs_step figures, one
+                            page-wide strip shared by all problems
   boxplot_<problem>         boxplot of t_algorithm per solver, sorted by median
                             (fastest on top)
 Figures are saved as .pdf (vector, for LaTeX) and .png. The tables are also
@@ -83,9 +85,12 @@ STYLE_CONFIG = plot_style.load_style_config(POST_PROCESSING / 'plot_style_thesis
 PROBLEMS = {
     'atlas': ('Atlas', 'closed'),
     'quadruped_arm': ('Quadruped-arm', 'open'),
-    'quadrotor': ('Quadrotor', 'closed'),
-    'go2': ('Go2', 'closed'),
+    'quadrotor': ('Quadrotor', 'closed'),  # the repo's figure-8 example (older logs)
+    'quadrotor_challenging': ('Quad-feasible', 'closed'),
+    'quadrotor_daocp_worst': ('Quad-infeasible', 'closed'),
 }
+# in the logs but not shown (the synthetic go2 was dropped from the benchmark)
+IGNORED_PROBLEMS = {'go2'}
 # solvers in table / boxplot / legend order (log names, hpipm-<mode>-none shortened to
 # hpipm-<mode> as in the QP-benchmark figures); the reference ipopt-accurate is left out
 SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'hpipm-balance', 'hpipm-robust',
@@ -346,14 +351,50 @@ def plot_time_vs_step(df, scenario, solvers, out_dir):
     ax.set_xlabel('MPC step')
     ax.set_ylabel(TIME_LABEL)
     ax.grid(True, which='major', alpha=0.3)
-    # legend right of the axes (tight_layout in save_panel makes room for it); the legend
-    # entries of generate_thesis_figures, since the lines' index-based markevery does not
-    # carry over to a legend handle
-    drawn = [s for s in solvers if not steps_of(df, scenario, s, include_cold=True).empty]
-    ax.legend(handles=legend_elements(drawn), loc='center left', bbox_to_anchor=(1.01, 0.5),
-              frameon=False, handlelength=1.6, handletextpad=0.4, labelspacing=0.3,
-              borderpad=0.0, borderaxespad=0.0)
     save_panel(fig, out_dir / f'time_vs_step_{scenario}', TIME_FIGSIZE)
+
+
+def plot_legend(df, scenarios, solvers, out_dir, max_ncol=6, pad_pt=1.0):
+    """The legend of the time_vs_step figures as a separate page-wide strip (legend.pdf),
+    shared by all problems: the solvers drawn in at least one of them, in `solvers` order.
+    Uses the fewest columns that give the fewest rows (at most max_ncol columns, fitting the
+    text width); the height is that of the legend, so include it unscaled like the figures. The entries of
+    generate_thesis_figures.create_legend_figure (the lines' index-based markevery does
+    not carry over to a legend handle)."""
+    drawn = [s for s in solvers
+             if any(not steps_of(df, sc, s, include_cold=True).empty for sc in scenarios)]
+    if not drawn:
+        return
+    width = TEXTWIDTH_IN
+    fig = plt.figure(figsize=(width, 1.0))
+    renderer = fig.canvas.get_renderer()
+
+    def make(ncol):
+        return fig.legend(handles=legend_elements(drawn), loc='center', ncol=ncol, frameon=False,
+                          columnspacing=1.2, handlelength=1.6, handletextpad=0.4,
+                          labelspacing=0.3, borderpad=0.0, borderaxespad=0.0)
+
+    for ncol in range(min(max_ncol, len(drawn)), 0, -1):
+        legend = make(ncol)
+        box = legend.get_window_extent(renderer)
+        if box.width <= 0.98 * fig.bbox.width:
+            break
+        legend.remove()
+    # balance the columns: the fewest columns that need no more rows (e.g. 11 solvers in
+    # 4 columns of 3 instead of 5 columns with a single entry in the last row)
+    balanced = math.ceil(len(drawn) / math.ceil(len(drawn) / ncol))
+    if balanced < ncol:
+        legend.remove()
+        ncol = balanced
+        legend = make(ncol)
+        box = legend.get_window_extent(renderer)
+    height = box.height / fig.dpi + 2 * pad_pt * PT_TO_IN
+    fig.set_size_inches(width, height)
+    path = out_dir / 'legend'
+    fig.savefig(f"{path}.pdf")
+    fig.savefig(f"{path}.png", dpi=PNG_DPI)
+    plt.close(fig)
+    print(f"  {path}.pdf / .png ({ncol} columns, {height / PT_TO_IN:.1f}pt high)")
 
 
 def plot_boxplot(df, scenario, solvers, include_cold, out_dir):
@@ -430,7 +471,7 @@ def main(argv=None):
     source = ', '.join(p.name for p in paths)
     in_log = set(df['scenario'])
     scenarios = [sc for sc in (args.scenarios or PROBLEMS) if sc in in_log]
-    unknown = in_log - set(PROBLEMS)
+    unknown = in_log - set(PROBLEMS) - IGNORED_PROBLEMS
     if unknown:
         print(f"WARNING: problems in the log without an entry in PROBLEMS (skipped): {sorted(unknown)}")
     solvers = [short_name(s) for s in args.solvers]
@@ -454,6 +495,7 @@ def main(argv=None):
     for sc in scenarios:
         plot_time_vs_step(df, sc, solvers, args.out_dir)
         plot_boxplot(df, sc, solvers, args.include_cold, args.out_dir)
+    plot_legend(df, scenarios, solvers, args.out_dir)
 
 
 if __name__ == '__main__':

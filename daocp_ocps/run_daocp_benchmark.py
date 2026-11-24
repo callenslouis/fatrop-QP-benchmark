@@ -10,7 +10,7 @@ Per scenario, every solver runs its own full MPC loop:
     solution of the previous step, shifted by one stage (primal and duals, see
     ParametricOcpQp.shifted_warm_start), with the 'warm' options (and the
     MPC_WARM_START_OPTS overrides below)
-  - closed-loop scenarios (atlas, quadrotor, go2) apply the first control of
+  - closed-loop scenarios (atlas, the quadrotors; go2 if asked for) apply the first control of
     the solver's own solution to the plant, so every solver drives its own
     trajectory; open-loop ones (quadruped_arm) see the same QPs for all solvers
   - a solver's loop stops early if it returns no (finite) solution, or the
@@ -111,6 +111,9 @@ DEFAULT_SOLVERS = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'fatrop-qp-
                    'proxqp', 'osqp', 'piqp', 'daocp']
 HPIPM_SOLVERS = ['hpipm-speed-none', 'hpipm-robust-none', 'hpipm-balance-none']
 REFERENCE_SOLVER = 'ipopt-accurate'
+# scenarios run by default: the DAOCP paper's quadrotor benchmark (quadrotor_agile.py) replaces
+# the repo example 'quadrotor'; that one and the synthetic go2 are still available via --problems
+DEFAULT_PROBLEMS = ['atlas', 'quadruped_arm', 'quadrotor_challenging', 'quadrotor_daocp_worst']
 # MPC overrides of solver_meta.yaml's warm_start_opts. The hpipm floors there
 # (lam0_min = t0_min = 1e-6) suit the perturbed-reference warm start of
 # SolverSuite, which is close to optimal. The shifted MPC warm start is not
@@ -144,8 +147,8 @@ def physical_cpus():
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--problems', nargs='+', choices=list(PROBLEMS), default=list(PROBLEMS),
-                   help='scenarios to run (default: all)')
+    p.add_argument('--problems', nargs='+', choices=list(PROBLEMS), default=DEFAULT_PROBLEMS,
+                   help=f'scenarios to run (default: {" ".join(DEFAULT_PROBLEMS)})')
     p.add_argument('--steps', type=int, default=None,
                    help="MPC steps (QPs) per scenario and solver (default: each scenario's upstream value)")
     p.add_argument('--horizon', type=int, default=None,
