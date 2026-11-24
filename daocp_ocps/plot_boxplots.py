@@ -6,8 +6,8 @@ Output (default folder daocp_ocps/output-thesis, fixed file names so that the
   table_dimensions.tex      LaTeX tabular: problem dimensions
   table_timing.tex          LaTeX tabular: per problem and solver the median
                             t_algorithm [ms] and median number of iterations
-  time_vs_step_<problem>    t_algorithm per MPC step, one line per solver (no
-                            legend: see legend)
+  time_vs_step_<problem>    t_algorithm per MPC step, one line per solver of
+                            --time-solvers (no legend: see legend)
   legend                    the solver legend of the time_vs_step figures, one
                             page-wide strip shared by all problems
   boxplot_<problem>         boxplot of t_algorithm per solver, sorted by median
@@ -60,7 +60,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
-from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+from matplotlib.ticker import AutoMinorLocator, FuncFormatter, LogLocator, NullFormatter
 
 HERE = Path(__file__).resolve().parent
 LOG_DIR = HERE / 'logs'
@@ -103,6 +103,10 @@ IGNORED_PROBLEMS = {'go2'}
 # hpipm-<mode> as in the QP-benchmark figures); the reference ipopt-accurate is left out
 SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'hpipm-balance', 'hpipm-robust',
            'daocp', 'piqp', 'proxqp', 'osqp', 'ipopt']
+# solvers of the time_vs_step figures and their legend (11 lines in one panel are hard to tell
+# apart; the tables and boxplots show all SOLVERS): the Fatrop variants, the fastest HPIPM mode,
+# the fastest solver (DAOCP) and the best general-purpose QP solver (PIQP)
+TIME_SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'daocp', 'piqp']
 # label of a solver in the tables and figures (default: its name, as in the thesis legends)
 LABELS = {}
 TIME_LABEL = r'$t_\mathrm{solve}$ [ms]'  # the absolute time axis of the QP-benchmark profiles
@@ -380,6 +384,9 @@ def plot_time_vs_step(df, scenario, solvers, out_dir):
     ax.set_xlabel('MPC step')
     ax.set_ylabel(TIME_LABEL)
     ax.grid(True, which='major', alpha=0.3)
+    # extra vertical lines between the labelled MPC steps (every 10 steps for labels every 50)
+    ax.xaxis.set_minor_locator(AutoMinorLocator())
+    ax.grid(True, axis='x', which='minor', alpha=0.15)
     save_panel(fig, out_dir / f'time_vs_step_{scenario}', TIME_FIGSIZE)
 
 
@@ -488,6 +495,9 @@ def main(argv=None):
                     help="problems, in this order (default: all in the log, in PROBLEMS order)")
     ap.add_argument('--solvers', nargs='+', default=SOLVERS,
                     help="solvers, in this order (hpipm-<mode>-none may be written hpipm-<mode>)")
+    ap.add_argument('--time-solvers', nargs='+', default=TIME_SOLVERS,
+                    help="solvers of the time_vs_step figures and their legend, in this order "
+                         "(default: a subset of --solvers, see TIME_SOLVERS; 'all' for all of --solvers)")
     ap.add_argument('--include-cold', action='store_true',
                     help="also count the cold first MPC step in the tables and boxplots")
     ap.add_argument('--run-average', choices=['mean', 'median'], default='mean',
@@ -509,9 +519,12 @@ def main(argv=None):
     if missing:
         print(f"WARNING: solvers not in the log (skipped): {missing}")
     solvers = [s for s in solvers if s not in missing]
+    time_solvers = solvers if args.time_solvers == ['all'] else \
+        [s for s in (short_name(s) for s in args.time_solvers) if s in solvers]
     args.out_dir.mkdir(parents=True, exist_ok=True)
     runs = f"{n_runs} runs, {args.run_average} per MPC step" if n_runs > 1 else "1 run"
-    print(f"Log: {source} ({runs})\nProblems: {scenarios}\nSolvers: {solvers}\n")
+    print(f"Log: {source} ({runs})\nProblems: {scenarios}\nSolvers: {solvers}\n"
+          f"Solvers of the time_vs_step figures: {time_solvers}\n")
 
     for name, table in [('table_dimensions', dimension_table(df, scenarios, source)),
                         ('table_timing', timing_table(df, scenarios, solvers, args.include_cold, source,
@@ -523,9 +536,9 @@ def main(argv=None):
     latexify(usetex=not args.no_usetex)
     print("Figures:")
     for sc in scenarios:
-        plot_time_vs_step(df, sc, solvers, args.out_dir)
+        plot_time_vs_step(df, sc, time_solvers, args.out_dir)
         plot_boxplot(df, sc, solvers, args.include_cold, args.out_dir)
-    plot_legend(df, scenarios, solvers, args.out_dir)
+    plot_legend(df, scenarios, time_solvers, args.out_dir)
 
 
 if __name__ == '__main__':
