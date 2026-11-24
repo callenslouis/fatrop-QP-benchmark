@@ -1,0 +1,275 @@
+From ee36aec6276cddd30cfa63fbe8f393fc335d5f68 Mon Sep 17 00:00:00 2001
+From: Louis Callens <louis.callens.lc@gmail.com>
+Date: Thu, 8 Oct 2026 20:07:53 +0200
+Subject: [PATCH] qp: fast path for MehrotraQpAlgorithm (regularized
+ equalities, no refinement, zero multiplier init) with accuracy safeguard
+
+QP mode only; the NLP solver is unchanged. New options (all settable from CasADi):
+- qp_delta_c_eq (1e-8): dual regularization of path equalities from the first
+  try of every iteration, so AugSystemSolver folds them into the Hessian instead
+  of eliminating them per stage (LU + null-space projection). 0 = exact elimination.
+- qp_it_ref (false), qp_max_it_ref (5): iterative refinement of every solve.
+- qp_eq_mult_init (false): least-squares equality-multiplier initialization;
+  when off the multipliers start at zero (IpInitializer::set_init_eq_mult).
+- qp_polish (true), qp_polish_rel_tol (1e-2): when the convergence test passes
+  with max(inf_pr, inf_du) > qp_polish_rel_tol * min(tolerance, constr_viol_tol),
+  take one more iteration with exact elimination and iterative refinement.
+The inertia-correction escalation of delta_c now starts from qp_delta_c_eq.
+
+Previous behaviour: qp_delta_c_eq=0, qp_it_ref=true, qp_eq_mult_init=true, qp_polish=false.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_013K2747G6gjn7dpH4SRNPWo
+---
+ c_interface/src/OCPCInterface.cpp             | 13 ++++
+ .../fatrop/ip_algorithm/ip_initializer.hpp    |  2 +
+ .../fatrop/ip_algorithm/ip_initializer.hxx    |  6 +-
+ include/fatrop/qp/fatrop_qp.hpp               | 33 ++++++++++
+ include/fatrop/qp/fatrop_qp.hxx               | 61 ++++++++++++++++---
+ 5 files changed, 106 insertions(+), 9 deletions(-)
+
+diff --git a/c_interface/src/OCPCInterface.cpp b/c_interface/src/OCPCInterface.cpp
+index cfdaf46..9babecf 100644
+--- a/c_interface/src/OCPCInterface.cpp
++++ b/c_interface/src/OCPCInterface.cpp
+@@ -1031,6 +1031,19 @@ namespace fatrop
+             return 1;
+         if (n == "qp_delta_w_tries_before_c")
+             return 1;
++        // MehrotraQpAlgorithm fast path and accuracy safeguard
++        if (n == "qp_delta_c_eq")
++            return 0;
++        if (n == "qp_it_ref")
++            return 2;
++        if (n == "qp_max_it_ref")
++            return 1;
++        if (n == "qp_eq_mult_init")
++            return 2;
++        if (n == "qp_polish")
++            return 2;
++        if (n == "qp_polish_rel_tol")
++            return 0;
+         return -1;
+     }
+ 
+diff --git a/include/fatrop/ip_algorithm/ip_initializer.hpp b/include/fatrop/ip_algorithm/ip_initializer.hpp
+index cf65f39..1a3d846 100644
+--- a/include/fatrop/ip_algorithm/ip_initializer.hpp
++++ b/include/fatrop/ip_algorithm/ip_initializer.hpp
+@@ -64,12 +64,14 @@ namespace fatrop
+         IpEqMultInitializerSp eq_mult_initializer_; ///< Equality multiplier initializer
+         Scalar bound_push = 1e-2;              ///< Bound push parameter (kappa_1)
+         Scalar bound_frac = 1e-2;              ///< Bound fraction parameter (kappa_2)
++        bool init_eq_mult = true;              ///< Least-squares equality multipliers (else zero)
+         VecRealAllocated primal_buff_;
+ 
+     public:
+         // Setter methods for options
+         void set_bound_push(const Scalar& value) { bound_push = value; }
+         void set_bound_frac(const Scalar& value) { bound_frac = value; }
++        void set_init_eq_mult(const bool& value) { init_eq_mult = value; }
+ 
+         // Register options
+         void register_options(OptionRegistry& registry);
+diff --git a/include/fatrop/ip_algorithm/ip_initializer.hxx b/include/fatrop/ip_algorithm/ip_initializer.hxx
+index d5c7300..d771d78 100644
+--- a/include/fatrop/ip_algorithm/ip_initializer.hxx
++++ b/include/fatrop/ip_algorithm/ip_initializer.hxx
+@@ -34,7 +34,11 @@ namespace fatrop
+             if_else(lower_bounded, VecRealScalar(m, 1.0), VecRealScalar(m, 0.0)));
+         ipdata_->current_iterate().set_dual_bounds_u(
+             if_else(upper_bounded, VecRealScalar(m, 1.0), VecRealScalar(m, 0.0)));
+-        eq_mult_initializer_->initialize_eq_mult();
++        if (init_eq_mult)
++            eq_mult_initializer_->initialize_eq_mult();
++        else
++            ipdata_->current_iterate().set_dual_eq(
++                VecRealScalar(ipdata_->current_iterate().dual_eq().m(), 0.));
+     }
+     template <typename ProblemType> void IpInitializer<ProblemType>::initialize_slacks()
+     {
+diff --git a/include/fatrop/qp/fatrop_qp.hpp b/include/fatrop/qp/fatrop_qp.hpp
+index dc0e83b..75f3b05 100644
+--- a/include/fatrop/qp/fatrop_qp.hpp
++++ b/include/fatrop/qp/fatrop_qp.hpp
+@@ -93,6 +93,29 @@ namespace fatrop
+         void set_reg_max_tries(const Index &v) { reg_max_tries_ = v; }
+         void set_delta_w_tries_before_c(const Index &v) { delta_w_tries_before_c_ = v; }
+ 
++        // -------- Fast path ---------------------------------------------------
++        // Dual regularization of the path equality constraints, applied from the
++        // first try of every iteration. With delta_c > 0 the Riccati recursion folds
++        // the equalities into the Hessian as a penalty (like the inequalities)
++        // instead of eliminating them stage by stage with an LU factorization and a
++        // null-space projection. 0 restores the exact elimination.
++        void set_delta_c_eq(const Scalar &v) { delta_c_eq_ = v; }
++        // Iterative refinement of every predictor/corrector solve (and of the
++        // least-squares multiplier initialization), with at most max_it_ref steps.
++        void set_it_ref(const bool &v) { it_ref_ = v; }
++        void set_max_it_ref(const Index &v) { max_it_ref_ = v; }
++        // Least-squares initialization of the equality multipliers (one extra
++        // factorization per solve); when off, they start at zero.
++        void set_eq_mult_init(const bool &v) { eq_mult_init_ = v; }
++        // Accuracy safeguard for the fast path: when the convergence test passes
++        // with a primal or dual infeasibility above
++        // polish_rel_tol * min(tolerance, constr_viol_tol), take one more iteration
++        // with the exact equality elimination and iterative refinement before
++        // returning. The unrefined, regularized steps can leave a residual that
++        // passes the test but still moves the objective noticeably.
++        void set_polish(const bool &v) { polish_ = v; }
++        void set_polish_rel_tol(const Scalar &v) { polish_rel_tol_ = v; }
++
+         // -------- Accessors -------------------------------------------------
+         const ProblemInfo<ProblemType> &info() const;
+         const VecRealView &solution_primal() const;
+@@ -192,6 +215,16 @@ namespace fatrop
+         // to grow delta_w unboundedly.
+         Index delta_w_tries_before_c_ = 3;
+ 
++        // Fast-path options (see set_delta_c_eq and below)
++        Scalar delta_c_eq_ = 1e-8;
++        bool it_ref_ = false;
++        Index max_it_ref_ = 5;
++        bool eq_mult_init_ = false;
++        bool polish_ = true;
++        Scalar polish_rel_tol_ = 1e-2;
++        bool polishing_ = false; // the current iteration is the polish iteration
++        bool polished_ = false;  // the polish iteration has been taken in this solve
++
+         Index iteration_ = 0;
+         Scalar mu_ = 1.0;
+         Scalar last_mu_aff_ = 0.;
+diff --git a/include/fatrop/qp/fatrop_qp.hxx b/include/fatrop/qp/fatrop_qp.hxx
+index 30da8db..343005a 100644
+--- a/include/fatrop/qp/fatrop_qp.hxx
++++ b/include/fatrop/qp/fatrop_qp.hxx
+@@ -80,6 +80,8 @@ namespace fatrop
+         iteration_ = 0;
+         mu_ = 1.0;
+         delta_w_last_ = 0.;
++        polishing_ = false;
++        polished_ = false;
+     }
+ 
+     template <typename ProblemType>
+@@ -181,8 +183,13 @@ namespace fatrop
+         curr.set_De(VecRealScalar(curr.De().m(), 0.));
+         curr.set_De_is_zero(true);
+ 
++        // Fast path: regularized equalities and no iterative refinement. The polish
++        // iteration (see optimize) uses the exact elimination and refinement instead.
++        const Scalar delta_c_base = polishing_ ? 0. : delta_c_eq_;
++        pd_solver_->set_max_it_ref((it_ref_ || polishing_) ? max_it_ref_ : 0);
++
+         Scalar delta_w = 0.;
+-        Scalar delta_c = 0.;
++        Scalar delta_c = delta_c_base;
+         bool first_try_delta_w = true;
+         Index indefinite_tries = 0;
+ 
+@@ -250,10 +257,10 @@ namespace fatrop
+                         ? (delta_w_last_ == 0. ? delta_w0_
+                                                 : std::max(delta_w_last_ * kappa_wmin_, delta_wmin_))
+                         : (delta_w_last_ == 0. ? kappa_wplusem_ * delta_w : kappa_wplus_ * delta_w);
+-                if (delta_c == 0. &&
++                if (delta_c == delta_c_base &&
+                     (indefinite_tries >= delta_w_tries_before_c_ || next_delta_w > delta_wmax_))
+                 {
+-                    delta_c = delta_c_stripe_ * std::pow(mu, kappa_c_);
++                    delta_c = std::max(delta_c_base, delta_c_stripe_ * std::pow(mu, kappa_c_));
+                     // Retry with delta_c alone: the delta_w tried so far did not fix the
+                     // factorization, and keeping it would store it in delta_w_last_ on
+                     // success, so the next iteration would start (and fail) from an even
+@@ -271,7 +278,7 @@ namespace fatrop
+             }
+             else // NOFULL_RANK
+             {
+-                delta_c = delta_c_stripe_ * std::pow(mu, kappa_c_);
++                delta_c = std::max(delta_c, delta_c_stripe_ * std::pow(mu, kappa_c_));
+             }
+         }
+         if (delta_w > 0.)
+@@ -421,6 +428,8 @@ namespace fatrop
+         {
+             ScopedTimer _t(ipdata_->timing_statistics().initialization,
+                            ipdata_->timing_statistics());
++            initializer_->set_init_eq_mult(eq_mult_init_);
++            pd_solver_->set_max_it_ref(it_ref_ ? max_it_ref_ : 0);
+             initializer_->initialize();
+         }
+ 
+@@ -447,10 +456,25 @@ namespace fatrop
+             // other two come from constr_viol and dual_infeas).
+             if (inf_pr <= constr_viol_tol_ && inf_du <= tol_ && inf_compl <= tol_)
+             {
+-                if (verbose_)
+-                    print_iteration(inf_pr, inf_du, inf_compl, 0., 0., 0., 0.);
+-                ret = IpSolverReturnFlag::Success;
+-                break;
++                // Accuracy safeguard: a step from the fast path (regularized
++                // equalities, no refinement) can pass the test with a residual that
++                // still moves the objective noticeably. Take one more iteration with
++                // the exact elimination and refinement, then test again.
++                const bool fast_path = delta_c_eq_ > 0. || !it_ref_;
++                const Scalar polish_tol = polish_rel_tol_ * std::min(tol_, constr_viol_tol_);
++                if (polish_ && fast_path && !polished_ && iteration_ < max_iter_ &&
++                    std::max(inf_pr, inf_du) > polish_tol)
++                {
++                    polishing_ = true;
++                    polished_ = true;
++                }
++                else
++                {
++                    if (verbose_)
++                        print_iteration(inf_pr, inf_du, inf_compl, 0., 0., 0., 0.);
++                    ret = IpSolverReturnFlag::Success;
++                    break;
++                }
+             }
+             if (iteration_ >= max_iter_)
+             {
+@@ -469,6 +493,18 @@ namespace fatrop
+                 sd_ret == LinsolReturnFlag::INDEFINITE ||
+                 sd_ret == LinsolReturnFlag::NOFULL_RANK)
+             {
++                if (polishing_)
++                {
++                    // The current iterate already passed the convergence test; a
++                    // polish step that cannot be computed (e.g. rank-deficient
++                    // equalities without inertia correction) must not turn it into
++                    // a failure.
++                    polishing_ = false;
++                    if (verbose_)
++                        print_iteration(inf_pr, inf_du, inf_compl, 0., 0., 0., 0.);
++                    ret = IpSolverReturnFlag::Success;
++                    break;
++                }
+                 ret = IpSolverReturnFlag::ErrorInStepComputation;
+                 std::cout << "Error in step computation. linsol return flag is "; PrintSdReturnFlag(sd_ret);
+                 break;
+@@ -477,6 +513,7 @@ namespace fatrop
+             print_iteration(inf_pr, inf_du, inf_compl, last_mu_aff_, sigma, alpha_pr, alpha_du);
+ 
+             apply_step(alpha_pr, alpha_du);
++            polishing_ = false;
+ 
+             // Update mu from the new complementarity, then keep z away from
+             // ill-conditioned values via the same kappa_sigma trick the NLP
+@@ -512,6 +549,14 @@ namespace fatrop
+         registry.register_option("qp_delta_c_stripe", &MehrotraQpAlgorithm<ProblemType>::set_delta_c_stripe, this);
+         registry.register_option("qp_reg_max_tries", &MehrotraQpAlgorithm<ProblemType>::set_reg_max_tries, this);
+         registry.register_option("qp_delta_w_tries_before_c", &MehrotraQpAlgorithm<ProblemType>::set_delta_w_tries_before_c, this);
++
++        // Fast path and accuracy safeguard (see set_delta_c_eq and below).
++        registry.register_option("qp_delta_c_eq", &MehrotraQpAlgorithm<ProblemType>::set_delta_c_eq, this);
++        registry.register_option("qp_it_ref", &MehrotraQpAlgorithm<ProblemType>::set_it_ref, this);
++        registry.register_option("qp_max_it_ref", &MehrotraQpAlgorithm<ProblemType>::set_max_it_ref, this);
++        registry.register_option("qp_eq_mult_init", &MehrotraQpAlgorithm<ProblemType>::set_eq_mult_init, this);
++        registry.register_option("qp_polish", &MehrotraQpAlgorithm<ProblemType>::set_polish, this);
++        registry.register_option("qp_polish_rel_tol", &MehrotraQpAlgorithm<ProblemType>::set_polish_rel_tol, this);
+     }
+ 
+     // ---------------------------------------------------------------------------
+-- 
+2.43.0
+
