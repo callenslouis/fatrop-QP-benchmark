@@ -1,0 +1,108 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\gh}[1]{\href{https://github.com/#1}{\nolinkurl{github.com/#1}}}
+
+\title{MPC benchmark problems}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-3em}
+
+\section*{Problem form}
+At MPC step $t$, every problem solves
+\begin{align*}
+\min_{x,u}\quad & \sum_{k=0}^{N-1} \Big(\tfrac12 x_k^\top Q_k x_k + q_k^\top x_k + \tfrac12 u_k^\top R_k u_k\Big)
+  + \tfrac12 x_N^\top Q_N x_N + q_N^\top x_N \\
+\text{s.t.}\quad & x_0 = \bar x_t, \qquad x_{k+1} = A_k x_k + B_k u_k, && k = 0,\dots,N-1,\\
+& \underline u_k \le u_k \le \overline u_k, \qquad \underline g_k \le C_k x_k + D_k u_k \le \overline g_k, && k = 0,\dots,N,
+\end{align*}
+where $\bar x_t$ is the current state. In closed-loop problems, $u_0^\star$ is applied to a plant model to obtain $\bar x_{t+1}$.
+$P$ denotes the solution of the discrete algebraic Riccati equation for $(A,B,Q,R)$.
+Atlas, quadruped-arm and quadrotor are ported from the DAOCP examples (\gh{AlbertoZaupa/daocp}).
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrrrrrrrl}
+\toprule
+problem & $N$ & $n_x$ & $n_u$ & variables & dynamics & equalities$^a$ & inequalities$^b$ & MPC steps & loop \\
+\midrule
+atlas         & 30 & 58 & 29 & 2668 & 1740 & 58  & 870 & 300 & closed \\
+quadruped-arm & 15 & 52 & 32 & 1312 & 780  & 232 & 600 & 300 & open \\
+quadrotor     & 40 & 12 & 4  & 652  & 480  & 12  & 160 & 500 & closed \\
+go2           & 20 & 13 & 12 & 513  & 260  & 13  & 560 & 300 & closed \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize $^a$ stage-wise equality rows, including $x_0 = \bar x_t$. \quad $^b$ one row per bounded entry (two-sided bounds count once).}
+\end{table}
+
+\section*{Atlas (humanoid balancing)}
+Source: \gh{AlbertoZaupa/daocp/blob/master/examples/python/atlas.py}, \gh{AlbertoZaupa/icra2027_atlasbench};
+model data from \gh{RoboticExplorationLab/ReLUQP.jl}.
+
+Time-invariant linearization of Atlas in deviation coordinates around $(x^{\mathrm{ref}},u^{\mathrm{ref}})$:
+\[
+Q_k = \diag(w_Q),\quad Q_N = P,\quad R_k = \diag(w_R),\quad q_k = 0,\qquad
+-d_u - u^{\mathrm{ref}} \le u_k \le d_u - u^{\mathrm{ref}},
+\]
+with no general constraints. The plant is the linear model, with $u_0^\star$ clipped to its bounds; $\bar x_0 = x_0 - x^{\mathrm{ref}}$.
+
+\section*{Quadruped with arm}
+Source: \gh{AlbertoZaupa/daocp/blob/master/examples/python/quadruped.py}; model data from ReLUQP.jl.
+
+Time-invariant linearization with $u = (\tau, \lambda)$: $\tau\in\mathbb R^{20}$ are joint torques and $\lambda\in\mathbb R^{12}$ are contact forces. $Q, R$ are given (dense), $Q_N = P$, $q_k=0$, and
+\[
+\underline\tau \le \tau_k \le \overline\tau,\quad
+C_{\mathrm{nf}} u_k \ge l_{\mathrm{nf}} \ (k<N),\qquad
+C_{\mathrm{pf}}\, x_k = 0 \ (k = 1,\dots,N).
+\]
+The 20 rows $C_{\mathrm{nf}}$ are normal-force and friction constraints; the 12 rows $C_{\mathrm{pf}}$ keep the feet pinned.
+The problem is open loop: $\bar x_t$ are the 300 recorded states of the data set, identical for all solvers.
+
+\section*{Quadrotor (figure-8 tracking)}
+Source: \gh{AlbertoZaupa/daocp/blob/master/examples/python/quad_tv.py}, \texttt{quad\_model.py}.
+
+The state is $x = (p_x,\dot p_x,p_y,\dot p_y,p_z,\dot p_z,\phi,\dot\phi,\theta,\dot\theta,\psi,\dot\psi)$, and $u$ are the rotor thrusts minus the hover thrust $u_h$.
+The model is linearized at hover and discretized with implicit Euler ($T_s = 0.02$\,s): $A = (I - T_s A_c)^{-1}$, $B = T_s A B_c$.
+The cost tracks $x^{\mathrm{ref}}$:
+\begin{gather*}
+Q_k = \diag(100,1,100,1,200,1,10,1,10,1,10,1),\quad Q_N = P,\quad R_k = 0.1 I,\quad q_k = -Q_k x^{\mathrm{ref}}_{t+k},\\
+-u_h \le u_k \le 0.8\,u_h,\qquad
+(p_x,p_y,p_z)^{\mathrm{ref}}(\tau) = \big(2\sin\tau,\ \sin 2\tau,\ 1 + 0.5\sin\tfrac{\tau}{2}\big),\quad \text{other entries } 0.
+\end{gather*}
+The plant is the nonlinear model (one RK4 step per $T_s$) over 10\,s, starting from $\bar x_0 = 0$.
+Unlike upstream, the thrust deviation is clipped before $u_h$ is added.
+
+\section*{Go2 (quadruped trotting, synthetic)}
+The QP is built as in the convex MPC of
+\gh{AlbertoZaupa/dfki-quad-daocp/blob/daocp-benchmark/ws/src/controllers/src/mit_controller/mpc.cpp}
+(MIT-Cheetah convex MPC, \href{https://doi.org/10.1109/IROS.2018.8594448}{\nolinkurl{doi.org/10.1109/IROS.2018.8594448}}), with Go2 parameters.
+The original QPs exist only inside a ROS2 simulation, so the gait, footholds, reference and plant are scripted here.
+
+The state is $x = (\Theta, p, \omega, v, g)\in\mathbb R^{13}$: roll/pitch/yaw, position, angular and linear velocity, and $g = 9.8067$.
+The input $u = (f_1,\dots,f_4)$ are the ground reaction forces. With $\delta t = 0.05$\,s and $R_z$ the rotation about $z$,
+\begin{align*}
+\Theta_{k+1} &= \Theta_k + \delta t\, R_z(\bar\psi_t)^\top \omega_k, &
+\omega_{k+1} &= \omega_k + \delta t \textstyle\sum_{f\in\mathcal C_k} \hat I_k^{-1} [r_{k,f}]_\times f_{k,f}, \\
+p_{k+1} &= p_k + \delta t\, v_k, &
+v_{k+1} &= v_k + \tfrac{\delta t}{m} \textstyle\sum_{f} f_{k,f} - \delta t\, g\, e_z,
+\end{align*}
+where $\hat I_k = \hat R_k I_b \hat R_k^\top$, $\hat R_k = R_z(\psi^{\mathrm{ref}}_{t+k})^\top$, $\mathcal C_k$ is the set of feet in contact, and $r_{k,f}$ is the foothold relative to the reference CoM.
+The cost and constraints are
+\begin{gather*}
+Q_k = \diag(w, 0)\ (k\le N),\quad q_k = -Q_k x^{\mathrm{tgt}}_{t+k},\quad R_k = 10^{-5} I,\\
+f\in\mathcal C_k:\ |f_x|,|f_y| \le 400,\ 0\le f_z\le 400;\qquad f\notin\mathcal C_k:\ f_{k,f} = 0,
+\end{gather*}
+together with the friction pyramid $|f_x|, |f_y| \le \mu f_z$ ($\mu = 0.6$; 16 rows per stage).
+The scenario stands for 1\,s, then trots (period 0.5\,s, duty factor 0.5) at 0.5\,m/s with a yaw rate of 0.2\,rad/s; the weights $w$ switch from the stand to the trot values of \texttt{mpc.cpp}.
+The plant is the stage-0 model of the QP.
+
+\end{document}
