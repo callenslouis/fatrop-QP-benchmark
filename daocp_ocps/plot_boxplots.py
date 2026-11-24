@@ -35,12 +35,12 @@ concerned with a dagger and list the counts in a footnote, and the
 time_vs_step lines have a gap there.
 
 Input: log CSVs, or the archive run_<stamp>.tar.gz of a run (its combined log,
-else its per-scenario logs, are read from it directly). Default: the latest
-combined log in daocp_ocps/logs, else the latest run_*.tar.gz there or in the
-current directory.
+else its per-scenario logs, are read from it directly). Default: the latest run,
+by the timestamp in the file names: its combined log in daocp_ocps/logs, or its
+run_*.tar.gz there or in the current directory (the loose log if both exist).
 
 Usage (from fatrop-QP-benchmark; needs a LaTeX installation, or --no-usetex):
-    python3 daocp_ocps/plot_boxplots.py                       # latest combined log
+    python3 daocp_ocps/plot_boxplots.py                       # latest run (log or archive)
     python3 daocp_ocps/plot_boxplots.py daocp_ocps/logs/combined_<stamp>.csv
     python3 daocp_ocps/plot_boxplots.py run_<stamp>.tar.gz
     python3 daocp_ocps/plot_boxplots.py --solvers fatrop fatrop-qp daocp hpipm-speed
@@ -68,7 +68,7 @@ OUT_DIR = HERE / 'output-thesis'
 POST_PROCESSING = HERE.parent / 'benchmark_suite' / 'post_processing'
 
 sys.path.insert(0, str(HERE))  # run_averaging.py, without the daocp_ocps package (CasADi)
-from run_archive import find_logs, is_archive, latest_archive, open_run  # noqa: E402
+from run_archive import find_logs, is_archive, latest_run, open_run  # noqa: E402
 from run_averaging import average_over_runs, number_of_runs  # noqa: E402
 
 
@@ -197,15 +197,13 @@ def label(solver):
 
 
 def default_input():
-    """The latest combined log in LOG_DIR, else the latest run archive."""
-    logs = sorted(LOG_DIR.glob('combined_*.csv'), key=lambda p: p.stat().st_mtime)
-    if logs:
-        return logs[-1]
-    archive = latest_archive(LOG_DIR, Path.cwd())
-    if archive is None:
+    """The latest run: its combined log in LOG_DIR or its archive in LOG_DIR /
+    the current directory (run_archive.latest_run)."""
+    path = latest_run(LOG_DIR.glob('combined_*.csv'), LOG_DIR, Path.cwd())
+    if path is None:
         sys.exit(f"No combined_*.csv or run_*.tar.gz in {LOG_DIR} or the current directory; "
                  f"pass a log file or a run archive.")
-    return archive
+    return path
 
 
 def resolve_logs(inputs, stack):
@@ -485,7 +483,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('logs', nargs='*', type=Path,
                     help="log CSV(s) or run archive(s) run_<stamp>.tar.gz of run_daocp_benchmark "
-                         "(default: the latest combined_*.csv, else the latest archive)")
+                         "(default: the latest run, as combined_*.csv or archive)")
     ap.add_argument('--scenarios', nargs='+', choices=list(PROBLEMS), default=None,
                     help="problems, in this order (default: all in the log, in PROBLEMS order)")
     ap.add_argument('--solvers', nargs='+', default=SOLVERS,

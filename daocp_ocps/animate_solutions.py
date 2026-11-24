@@ -46,7 +46,7 @@ One process per scenario. Output: output/<scenario>_animation_<stamp>.mp4 (gif
 if ffmpeg is missing or with --format gif).
 
 Usage (from the repository root, inside the container):
-    python3 daocp_ocps/animate_solutions.py                     # latest run
+    python3 daocp_ocps/animate_solutions.py                     # latest run (directory or archive)
     python3 daocp_ocps/animate_solutions.py daocp_ocps/logs/trajectories_<stamp>
     python3 daocp_ocps/animate_solutions.py run_<stamp>.tar.gz       # a run archive
     python3 daocp_ocps/animate_solutions.py --scenarios go2 --tol 0.05 --stride 2
@@ -79,7 +79,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from daocp_ocps.problems import PROBLEMS  # noqa: E402
-from daocp_ocps.run_archive import find_trajectory_dir, is_archive, latest_archive, open_run, run_tag  # noqa: E402
+from daocp_ocps.run_archive import find_trajectory_dir, is_archive, latest_run, open_run, run_tag  # noqa: E402
 from daocp_ocps.problems import go2 as go2_model  # noqa: E402
 from daocp_ocps.problems import quadrotor as quad_model  # noqa: E402
 from daocp_ocps.problems import quadrotor_agile as agile_model  # noqa: E402
@@ -136,15 +136,14 @@ def load_run(path):
 
 
 def default_input():
-    """The latest trajectories_* directory in LOG_DIR, else the latest run archive."""
-    dirs = sorted((p for p in LOG_DIR.glob('trajectories_*') if p.is_dir()), key=lambda p: p.stat().st_mtime)
-    if dirs:
-        return dirs[-1]
-    archive = latest_archive(LOG_DIR, Path.cwd())
-    if archive is None:
+    """The latest run: its trajectories_* directory in LOG_DIR or its archive
+    in LOG_DIR / the current directory (run_archive.latest_run)."""
+    dirs = [p for p in LOG_DIR.glob('trajectories_*') if p.is_dir()]
+    path = latest_run(dirs, LOG_DIR, Path.cwd())
+    if path is None:
         sys.exit(f"No trajectories_* directory or run_*.tar.gz in {LOG_DIR} or the current directory: "
                  f"run run_daocp_benchmark.py first (without --no-trajectories).")
-    return archive
+    return path
 
 
 def relative_deviation(a, b):
@@ -930,7 +929,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('directory', nargs='?', type=Path,
                     help="trajectories_<stamp> directory or run archive run_<stamp>.tar.gz of "
-                         "run_daocp_benchmark (default: the latest directory, else the latest archive)")
+                         "run_daocp_benchmark (default: the latest run, as directory or archive)")
     ap.add_argument('--scenarios', nargs='+', help="only these scenarios (default: all in the directory)")
     ap.add_argument('--reference', default=REFERENCE_SOLVER, help="reference solver (default: %(default)s)")
     ap.add_argument('--tol', type=float, default=1e-2,

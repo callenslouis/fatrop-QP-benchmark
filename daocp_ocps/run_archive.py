@@ -12,8 +12,10 @@ without CasADi.
 """
 
 import contextlib
+import re
 import tarfile
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 ARCHIVE_PATTERN = 'run_*.tar.gz'
@@ -32,9 +34,31 @@ def run_tag(archive):
     return name.removeprefix('run_')
 
 
-def latest_archive(*directories):
+_STAMP = re.compile(r'(\d{4})_(\d{2})_(\d{2})_(\d{6})')
+
+
+def run_time(path):
+    """Start time of the run a file belongs to, from the <YYYY_MM_DD_HHMMSS>
+    in its name (survives copying, unlike the modification time, which is
+    the fallback)."""
+    m = _STAMP.search(Path(path).name)
+    if m:
+        return datetime.strptime(''.join(m.groups()), '%Y%m%d%H%M%S').timestamp()
+    return Path(path).stat().st_mtime
+
+
+def latest_run(loose, *directories):
+    """The newest run among the loose candidates (log files or trajectory
+    directories) and the run archives in directories, by run_time. A loose
+    candidate wins over the archive of the same run (nothing to extract).
+    None if there are no candidates."""
     archives = [p for d in directories if Path(d).is_dir() for p in Path(d).glob(ARCHIVE_PATTERN)]
-    return max(archives, key=lambda p: p.stat().st_mtime) if archives else None
+    candidates = [Path(p) for p in loose] + archives
+    if not candidates:
+        return None
+    newest = max(run_time(p) for p in candidates)
+    tied = [p for p in candidates if run_time(p) == newest]
+    return min(tied, key=lambda p: (is_archive(p), p.name))
 
 
 @contextlib.contextmanager
