@@ -9,8 +9,7 @@ Per scenario, every solver runs its own full MPC loop:
     solver_meta.yaml); every later step is warm-started from the solver's own
     solution of the previous step, shifted by one stage (primal and duals, see
     ParametricOcpQp.shifted_warm_start), with the 'warm' options (and the
-    MPC_WARM_START_OPTS overrides below); MPC_SOLVER_OPTS overrides the
-    solver_opts of ProxQP and OSQP in both modes
+    MPC_WARM_START_OPTS overrides below)
   - closed-loop scenarios (atlas, the quadrotors; go2 if asked for) apply the first control of
     the solver's own solution to the plant, so every solver drives its own
     trajectory; open-loop ones (quadruped_arm) see the same QPs for all solvers
@@ -132,19 +131,6 @@ DEFAULT_PROBLEMS = ['atlas', 'quadruped_arm', 'quadrotor_challenging', 'quadroto
 MPC_WARM_START_OPTS = {name: {'lam0_min': 1.0e-3, 't0_min': 1.0e-3}
                        for name in [f'hpipm-{m}-{c}' for m in ('speed', 'robust', 'balance')
                                     for c in ('none', 'partial', 'full')]}
-# MPC overrides of solver_meta.yaml's solver_opts (cold and warm), merged into them. With the
-# shared eps_rel = 1e-4 (and OSQP's default eps_abs = 1e-3), the relative stopping tests of
-# ProxQP and OSQP scale with the large data norms of these OCPs and accept far-from-optimal
-# points as solved: in run 2026_11_24_185245, ProxQP stopped after 1-2 iterations at 30-80 %
-# relative error on atlas (also cold), OSQP was 1 % off after 25 iterations and hit
-# max_iter = 500 at 157 atlas steps. The randomized QPs of SolverSuite do not show this
-# (median errors 3e-5 / 3e-6), so solver_meta.yaml is left unchanged. Here both use the
-# absolute tolerance of the other solvers (tol = 1e-4) without a relative term, and OSQP
-# its own default iteration limit.
-MPC_SOLVER_OPTS = {
-    'proxqp': {'eps_abs': 1.0e-4, 'eps_rel': 0.0},
-    'osqp': {'eps_abs': 1.0e-4, 'eps_rel': 0.0, 'max_iter': 4000},
-}
 META_PATH = HERE.parent / 'benchmark_suite' / 'problem_solving' / 'solver_meta.yaml'
 LOG_DIR = HERE / 'logs'
 OUTPUT_DIR = HERE / 'output'
@@ -728,8 +714,6 @@ def main():
         meta = yaml.safe_load(f)
     for name, opts in MPC_WARM_START_OPTS.items():
         meta['warm_start_opts'][name] = {**meta['warm_start_opts'].get(name, {}), **opts}
-    for name, opts in MPC_SOLVER_OPTS.items():
-        meta['solver_opts'][name] = {**meta['solver_opts'].get(name, {}), **opts}
     solvers = list(dict.fromkeys(args.solvers + ([] if args.no_hpipm else HPIPM_SOLVERS)))
     unknown = [s for s in solvers + [args.reference] if s not in meta['solver_opts'] and
                s not in meta['casadi_interface_type']]
