@@ -12,6 +12,9 @@ Output (default folder daocp_ocps/output-thesis, fixed file names so that the
                             page-wide strip shared by all problems
   boxplot_<problem>         boxplot of t_algorithm per solver, sorted by median
                             (fastest on top)
+  boxplots_all              the boxplots of all problems in one figure: one
+                            panel per problem stacked, vertical boxes, solvers
+                            in table order
 Figures are saved as .pdf (vector, for LaTeX) and .png. The tables are also
 printed, ready to be copied (they need booktabs).
 
@@ -60,6 +63,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
+from matplotlib.lines import Line2D
+from matplotlib.transforms import Affine2D, ScaledTranslation, blended_transform_factory
 from matplotlib.ticker import AutoMinorLocator, FuncFormatter, LogLocator, NullFormatter
 
 HERE = Path(__file__).resolve().parent
@@ -105,8 +110,8 @@ SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'hpipm-balanc
            'daocp', 'piqp', 'proxqp', 'osqp', 'ipopt']
 # solvers of the time_vs_step figures and their legend (11 lines in one panel are hard to tell
 # apart; the tables and boxplots show all SOLVERS): the Fatrop variants, the fastest HPIPM mode,
-# the fastest solver (DAOCP) and the best general-purpose QP solver (PIQP)
-TIME_SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'daocp', 'piqp']
+# the fastest solver (DAOCP), the best general-purpose QP solver (PIQP) and the NLP solver IPOPT
+TIME_SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'daocp', 'piqp', 'ipopt']
 # label of a solver in the tables and figures (default: its name, as in the thesis legends)
 LABELS = {}
 TIME_LABEL = r'$t_\mathrm{solve}$ [ms]'  # the absolute time axis of the QP-benchmark profiles
@@ -127,9 +132,18 @@ MARKER_SCALE = 0.55
 NB_MARKERS = 8
 FIG_WIDTH = 1.0  # fraction of \textwidth: all figures are page width
 TIME_FIGSIZE = [FIG_WIDTH * TEXTWIDTH_IN, 0.55 * FIG_WIDTH * TEXTWIDTH_IN]
+# label column right of the time_vs_step axes (end_labels), lengths in pt
+END_LABEL_LEADER_PT = 6.0   # connector from the end of the line to the entry
+END_LABEL_HANDLE_PT = 14.0  # line sample with its marker
+END_LABEL_GAP_PT = 2.5      # between the parts
+END_LABEL_ROW_PT = 9.0      # minimum vertical distance between entries
+END_LABEL_LAST_STEPS = 5    # an entry sits at the median of the last steps of its line
 # boxplots: height = BOX_ROW_PT per solver + BOX_EXTRA_PT for the axis and its label
 BOX_ROW_PT = 12.0
 BOX_EXTRA_PT = 30.0
+# boxplots_all (all problems in one figure): BOX_PANEL_PT per problem + this for the solver names
+BOX_PANEL_PT = 72.0
+BOX_COMBINED_EXTRA_PT = 45.0
 
 
 def latexify(usetex=True):
@@ -360,13 +374,75 @@ def log_axis(axis):
     axis.set_minor_formatter(NullFormatter())
 
 
-def plot_time_vs_step(df, scenario, solvers, out_dir):
-    """t_algorithm per MPC step, one line per solver; failed steps are gaps. Markers are
+def end_label_positions(targets, sep, lo, hi):
+    """Positions as close as possible to targets (sorted ascending), at least sep apart and
+    within [lo, hi]: overlapping entries are merged into groups centered on the mean of
+    their targets, then the groups are pushed inside the limits."""
+    groups = [[t] for t in targets]
+    merged = True
+    while merged:
+        merged = False
+        for k in range(len(groups) - 1):
+            top = np.mean(groups[k]) + (len(groups[k]) - 1) / 2 * sep
+            bottom = np.mean(groups[k + 1]) - (len(groups[k + 1]) - 1) / 2 * sep
+            if bottom - top < sep:
+                groups[k:k + 2] = [groups[k] + groups[k + 1]]
+                merged = True
+                break
+    pos = np.array([np.mean(g) + (j - (len(g) - 1) / 2) * sep for g in groups for j in range(len(g))])
+    pos[0] = max(pos[0], lo)
+    for k in range(1, len(pos)):  # forward: above the lower limit and the entry below
+        pos[k] = max(pos[k], pos[k - 1] + sep)
+    pos[-1] = min(pos[-1], hi)
+    for k in range(len(pos) - 2, -1, -1):  # backward: below the upper limit and the entry above
+        pos[k] = min(pos[k], pos[k + 1] - sep)
+    return pos
+
+
+def end_labels(fig, ax, ends, layout=True, row_pt=END_LABEL_ROW_PT):
+    """A label column right of the (log-y) axes: per line in ends = [(line, label, y_end)] an
+    entry with the line style + marker and the name, at the height where the line ends
+    (spread apart where entries would overlap, with a thin connector to the end of the line).
+    Drawn outside the axes (clip_on False), so tight_layout() makes room for it; call after
+    the y limits are final. layout False: the figure layout (and so the axes height) is
+    already final, e.g. a constrained layout drawn before."""
+    if not ends:
+        return
+    ax.set_ylim(ax.get_ylim())  # freeze: the entries must not change the limits
+    if layout:
+        fig.tight_layout(pad=0.2)  # the axes height, to convert the row height to data units
+    fig.canvas.draw()
+    lo, hi = np.log10(ax.get_ylim())
+    sep = row_pt / (ax.get_window_extent().height * 72 / fig.dpi) * (hi - lo)
+    ends = sorted(ends, key=lambda e: e[2])
+    targets = np.log10([e[2] for e in ends])
+    pos = 10 ** end_label_positions(targets, sep, lo + sep / 2, hi - sep / 2)
+    # x in pt to the right of the axes, y in data units
+    x_pt = Affine2D().scale(1 / 72) + fig.dpi_scale_trans + ScaledTranslation(1, 0, ax.transAxes)
+    trans = blended_transform_factory(x_pt, ax.transData)
+    x0 = END_LABEL_LEADER_PT + END_LABEL_GAP_PT
+    x1 = x0 + END_LABEL_HANDLE_PT
+    for (line, text, y_end), y in zip(ends, pos):
+        ax.add_line(Line2D([1, END_LABEL_LEADER_PT], [y_end, y], color=line.get_color(), linewidth=0.4,
+                           transform=trans, clip_on=False))
+        ax.add_line(Line2D([x0, (x0 + x1) / 2, x1], [y, y, y], color=line.get_color(),
+                           linestyle=line.get_linestyle(), linewidth=line.get_linewidth(),
+                           marker=line.get_marker(), markersize=line.get_markersize(),
+                           markerfacecolor=line.get_markerfacecolor(),
+                           markeredgecolor=line.get_markeredgecolor(),
+                           markeredgewidth=line.get_markeredgewidth(), markevery=[1],
+                           transform=trans, clip_on=False))
+        ax.text(x1 + END_LABEL_GAP_PT, y, text, transform=trans, va='center', ha='left', clip_on=False)
+
+
+def draw_time_vs_step(ax, df, scenario, solvers, xlabel=True, ylabel=True):
+    """t_algorithm per MPC step into ax, one line per solver; failed steps are gaps. Markers are
     spaced evenly in MPC steps (NB_MARKERS per line, shifted per solver so they do not stack):
-    line_kwargs() spaces them along the drawn path, which bunches them up on noisy lines."""
+    line_kwargs() spaces them along the drawn path, which bunches them up on noisy lines.
+    Returns the line ends for end_labels()."""
     styles = plot_style.get_solver_styles(solvers, config=STYLE_CONFIG)
-    fig, ax = plt.subplots(figsize=TIME_FIGSIZE)
     steps_max = 0
+    ends = []
     for i, s in enumerate(solvers):
         g = steps_of(df, scenario, s, include_cold=True)
         if g.empty:
@@ -378,15 +454,29 @@ def plot_time_vs_step(df, scenario, solvers, out_dir):
             every = max(len(g) // NB_MARKERS, 1)
             line.set_markevery((int(every * (0.2 + 0.37 * i)) % every, every))
         steps_max = max(steps_max, int(g['mpc_step'].max()))
+        last = t[np.isfinite(t)][-END_LABEL_LAST_STEPS:]
+        if len(last):
+            ends.append((line, label(s), float(np.median(last))))
     ax.set_yscale('log')
     log_axis(ax.yaxis)
     ax.set_xlim(0, steps_max)
-    ax.set_xlabel('MPC step')
-    ax.set_ylabel(TIME_LABEL)
+    if xlabel:
+        ax.set_xlabel('MPC step')
+    if ylabel:
+        ax.set_ylabel(TIME_LABEL)
     ax.grid(True, which='major', alpha=0.3)
     # extra vertical lines between the labelled MPC steps (every 10 steps for labels every 50)
     ax.xaxis.set_minor_locator(AutoMinorLocator())
     ax.grid(True, axis='x', which='minor', alpha=0.15)
+    return ends
+
+
+def plot_time_vs_step(df, scenario, solvers, out_dir):
+    """draw_time_vs_step() as a figure of its own (time_vs_step_<problem>), the solvers named
+    in a label column on the right (end_labels)."""
+    fig, ax = plt.subplots(figsize=TIME_FIGSIZE)
+    ends = draw_time_vs_step(ax, df, scenario, solvers)
+    end_labels(fig, ax, ends)
     save_panel(fig, out_dir / f'time_vs_step_{scenario}', TIME_FIGSIZE)
 
 
@@ -433,6 +523,36 @@ def plot_legend(df, scenarios, solvers, out_dir, max_ncol=6, pad_pt=1.0):
     print(f"  {path}.pdf / .png ({ncol} columns, {height / PT_TO_IN:.1f}pt high)")
 
 
+def draw_boxes(ax, rows, pos, styles, vertical=False):
+    """Boxplots of rows = [(solver, stats_of())] at the positions pos, in the solver colors:
+    horizontal (time on x) or vertical (time on y); log time axis with major and minor grid
+    lines."""
+    kwargs = dict(positions=pos, widths=0.6, patch_artist=True, manage_ticks=False,
+                  medianprops={'color': 'black', 'linewidth': 0.8},
+                  whiskerprops={'linewidth': 0.5}, capprops={'linewidth': 0.5},
+                  flierprops={'marker': 'o', 'markersize': 1.2, 'markeredgewidth': 0.3,
+                              'markerfacecolor': 'none', 'alpha': 0.6})
+    data = [st['t'] for _, st in rows]
+    try:
+        bp = ax.boxplot(data, orientation='vertical' if vertical else 'horizontal', **kwargs)  # mpl >= 3.10
+    except TypeError:
+        bp = ax.boxplot(data, vert=vertical, **kwargs)
+    for i, (s, _) in enumerate(rows):
+        color = styles[s]['color']
+        bp['boxes'][i].set(facecolor=to_rgba(color, 0.35), edgecolor=color, linewidth=0.6)
+        for part in ('whiskers', 'caps'):
+            for line in bp[part][2 * i:2 * i + 2]:
+                line.set_color(color)
+        bp['fliers'][i].set_markeredgecolor(color)
+    time_axis = 'y' if vertical else 'x'
+    ax.set_yscale('log') if vertical else ax.set_xscale('log')
+    log_axis(ax.yaxis if vertical else ax.xaxis)
+    ax.grid(True, axis=time_axis, which='major', alpha=0.3)
+    # extra grid lines at the unlabelled minor ticks (2, 3, ..., 9 times a power of 10)
+    ax.grid(True, axis=time_axis, which='minor', alpha=0.15)
+    ax.set_axisbelow(True)
+
+
 def plot_boxplot(df, scenario, solvers, include_cold, out_dir):
     """Boxplot of t_algorithm per solver (successful steps), sorted by median time, fastest
     on top (ties keep the order of `solvers`); a dagger marks solvers with failed (left out)
@@ -447,33 +567,42 @@ def plot_boxplot(df, scenario, solvers, include_cold, out_dir):
     figsize = [FIG_WIDTH * TEXTWIDTH_IN, (BOX_ROW_PT * len(rows) + BOX_EXTRA_PT) * PT_TO_IN]
     fig, ax = plt.subplots(figsize=figsize)
     pos = np.arange(len(rows))[::-1]  # fastest on top
-    kwargs = dict(positions=pos, widths=0.6, patch_artist=True, manage_ticks=False,
-                  medianprops={'color': 'black', 'linewidth': 0.8},
-                  whiskerprops={'linewidth': 0.5}, capprops={'linewidth': 0.5},
-                  flierprops={'marker': 'o', 'markersize': 1.2, 'markeredgewidth': 0.3,
-                              'markerfacecolor': 'none', 'alpha': 0.6})
-    data = [st['t'] for _, st in rows]
-    try:
-        bp = ax.boxplot(data, orientation='horizontal', **kwargs)  # matplotlib >= 3.10
-    except TypeError:
-        bp = ax.boxplot(data, vert=False, **kwargs)
-    for i, (s, _) in enumerate(rows):
-        color = styles[s]['color']
-        bp['boxes'][i].set(facecolor=to_rgba(color, 0.35), edgecolor=color, linewidth=0.6)
-        for part in ('whiskers', 'caps'):
-            for line in bp[part][2 * i:2 * i + 2]:
-                line.set_color(color)
-        bp['fliers'][i].set_markeredgecolor(color)
+    draw_boxes(ax, rows, pos, styles)
     ax.set_yticks(pos)
     ax.set_yticklabels([label(s) + (r'$^\dagger$' if st['n_fail'] else '') for s, st in rows])
     ax.tick_params(axis='y', length=0)
     ax.set_ylim(-0.6, len(rows) - 0.4)
-    ax.set_xscale('log')
-    log_axis(ax.xaxis)
     ax.set_xlabel(TIME_LABEL)
-    ax.grid(True, axis='x', which='major', alpha=0.3)
-    ax.set_axisbelow(True)
     save_panel(fig, out_dir / f'boxplot_{scenario}', figsize)
+
+
+def plot_boxplots_combined(df, scenarios, solvers, include_cold, out_dir):
+    """The boxplots of all problems in one figure (boxplots_all): one full-width panel per
+    problem, stacked, with vertical boxes and its own log time axis; the solvers in `solvers`
+    order (the order of the timing table), named once below the bottom panel. A dagger above
+    a box marks a solver with failed (left out) steps on that problem."""
+    styles = plot_style.get_solver_styles(solvers, config=STYLE_CONFIG)
+    stats = {sc: {s: stats_of(df, sc, s, include_cold) for s in solvers} for sc in scenarios}
+    drawn = [s for s in solvers if any(len(stats[sc][s]['t']) for sc in scenarios)]
+    x = {s: k for k, s in enumerate(drawn)}
+    figsize = [FIG_WIDTH * TEXTWIDTH_IN, (BOX_PANEL_PT * len(scenarios) + BOX_COMBINED_EXTRA_PT) * PT_TO_IN]
+    fig, axes = plt.subplots(len(scenarios), 1, sharex=True, figsize=figsize, squeeze=False)
+    for ax, sc in zip(axes[:, 0], scenarios):
+        rows = [(s, stats[sc][s]) for s in drawn if len(stats[sc][s]['t'])]
+        draw_boxes(ax, rows, [x[s] for s, _ in rows], styles, vertical=True)
+        for s, st in rows:
+            if st['n_fail']:
+                ax.annotate(r'$\dagger$', (x[s], st['t'].max()), xytext=(0, 1), textcoords='offset points',
+                            va='bottom', ha='center', annotation_clip=False)
+        ax.set_title(tex_escape(PROBLEMS[sc][0]), loc='left', pad=2)
+        ax.set_ylabel(TIME_LABEL)
+        ax.tick_params(axis='x', length=0)
+    bottom = axes[-1, 0]
+    bottom.set_xticks([x[s] for s in drawn])
+    bottom.set_xticklabels([label(s) for s in drawn], rotation=40, ha='right', rotation_mode='anchor')
+    bottom.set_xlim(-0.6, len(drawn) - 0.4)
+    fig.align_ylabels(axes[:, 0])
+    save_panel(fig, out_dir / 'boxplots_all', figsize)
 
 
 def legend_elements(solvers):
@@ -538,6 +667,7 @@ def main(argv=None):
     for sc in scenarios:
         plot_time_vs_step(df, sc, time_solvers, args.out_dir)
         plot_boxplot(df, sc, solvers, args.include_cold, args.out_dir)
+    plot_boxplots_combined(df, scenarios, solvers, args.include_cold, args.out_dir)
     plot_legend(df, scenarios, time_solvers, args.out_dir)
 
 
