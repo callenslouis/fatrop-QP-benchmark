@@ -119,7 +119,7 @@ SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'hpipm-balanc
 # the fastest solver (DAOCP), the best general-purpose QP solver (PIQP) and the NLP solver IPOPT
 TIME_SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'daocp', 'piqp', 'ipopt']
 # label of a solver in the tables and figures (default: its name, as in the thesis legends)
-LABELS = {}
+LABELS = {'fatrop': 'Fatrop', 'fatrop-qp': 'Fatrop-QP', 'fatrop-qp-fast': 'Fatrop-QP-fast', 'hpipm-speed': 'HPIPM-Speed', 'daocp': 'DAOCP', 'piqp': 'PIQP', 'ipopt': 'IPOPT', 'proxqp': 'ProxQP', 'osqp': 'OSQP', 'hpipm-balance': 'HPIPM-Balance', 'hpipm-robust': 'HPIPM-Robust'}
 TIME_LABEL = r'$t_\mathrm{solve}$ [ms]'  # the absolute time axis of the QP-benchmark profiles
 
 # Tables, in the format of the thesis (results_qp.tex), which \input's them inside its own
@@ -136,7 +136,7 @@ TABLE_NAMES = {
 }
 TABLE_TIME_HEADER = r'$t_\mathrm{solve}$'  # unit (ms) in the caption of the timing table
 TIMING_ITER_HEADER = r'\# it.'
-RELATIVE_ITER_HEADER = r'\# iter.'
+RELATIVE_ITER_HEADER = r'\# it.'
 # column separation (LaTeX default 6pt), per table as in the thesis; None keeps the default
 TABCOLSEP = r'\setlength{\tabcolsep}{4pt}'
 TABCOLSEP_DIMENSIONS = TABCOLSEP
@@ -370,9 +370,10 @@ def group_header(scenarios, last_line_label):
 
 def dimension_table(df, scenarios, source):
     """Problem dimensions (from the logged stage dimensions; the problems have stage-
-    invariant n_x, n_u): K, n_x, n_u, the number of dynamics constraints n_f = K n_x, the
-    total number of equality (incl. the initial state) and inequality constraint rows, and
-    the number of MPC steps."""
+    invariant n_x, n_u): K, n_x, n_u, the total number of dynamics constraints N_f = K n_x,
+    the total numbers of equality (incl. the initial state) and inequality constraint rows
+    N_eq, N_ineq (capital N: totals over the horizon; lower-case n is per stage in the
+    thesis), and the number of MPC steps."""
     rows, facts = [], []
     for sc in scenarios:
         d = df[df['scenario'] == sc]
@@ -383,7 +384,7 @@ def dimension_table(df, scenarios, source):
         rows.append([tex_escape(' '.join(n for n in table_name(sc) if n)), N, nx, nu, N * nx,
                      int(r['total_ng_eq']), int(r['total_ng_ineq']), d['mpc_step'].nunique()])
         facts.append(f"{sc}: {PROBLEMS[sc][1]} loop, {int(r['total_nx'] + r['total_nu'])} variables")
-    head = ['Problem', '$K$', '$n_x$', '$n_u$', '$n_f$', r'$n_\mathrm{eq}$', r'$n_\mathrm{ineq}$',
+    head = ['Problem', '$K$', '$n_x$', '$n_u$', '$N_f$', r'$N_\mathrm{eq}$', r'$N_\mathrm{ineq}$',
             header_cell('MPC', 'steps')]
     lines = table_preamble("Problem dimensions of the MPC examples (DAOCP benchmark)", source,
                            TABCOLSEP_DIMENSIONS, facts)
