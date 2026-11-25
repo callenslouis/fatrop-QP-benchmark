@@ -118,8 +118,9 @@ SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'hpipm-balanc
 # apart; the tables and boxplots show all SOLVERS): the Fatrop variants, the fastest HPIPM mode,
 # the fastest solver (DAOCP), the best general-purpose QP solver (PIQP) and the NLP solver IPOPT
 TIME_SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'daocp', 'piqp', 'ipopt']
-# label of a solver in the tables and figures (default: its name, as in the thesis legends)
-LABELS = {'fatrop': 'Fatrop', 'fatrop-qp': 'Fatrop-QP', 'fatrop-qp-fast': 'Fatrop-QP-fast', 'hpipm-speed': 'HPIPM-Speed', 'daocp': 'DAOCP', 'piqp': 'PIQP', 'ipopt': 'IPOPT', 'proxqp': 'ProxQP', 'osqp': 'OSQP', 'hpipm-balance': 'HPIPM-Balance', 'hpipm-robust': 'HPIPM-Robust'}
+# label of a solver in the tables and figures: shared with the randomized OCP-QP benchmark
+# (edit them in benchmark_suite/post_processing/plot_style.py)
+LABELS = plot_style.SOLVER_LABELS
 TIME_LABEL = r'$t_\mathrm{solve}$ [ms]'  # the absolute time axis of the QP-benchmark profiles
 
 # Tables, in the format of the thesis (results_qp.tex), which \input's them inside its own
@@ -728,9 +729,7 @@ def plot_boxplots_combined(df, scenarios, solvers, include_cold, out_dir):
 
 def legend_elements(solvers):
     """Legend entries in the thesis style (as generate_thesis_figures.create_legend_figure)."""
-    elements = plot_style.get_legend_elements(solvers, style_config=STYLE_CONFIG)
-    for element, s in zip(elements, solvers):
-        element.set_label(label(s))
+    elements = plot_style.get_legend_elements(solvers, style_config=STYLE_CONFIG)  # labeled with LABELS
     scale_lines(elements)
     return elements
 

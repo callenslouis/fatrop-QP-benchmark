@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from datetime import datetime
 
-from benchmark_suite.post_processing.plot_style import get_solver_styles, load_style_config
+from benchmark_suite.post_processing.plot_style import get_solver_styles, load_style_config, solver_label
 
 
 _FIELD_LABELS = {
@@ -124,7 +124,7 @@ def plot_rel_error_distribution_from_df(df, solvers=None, **kwargs):
     # ax.set_yscale('symlog', linthresh=linthresh)
     ax.set_yscale('log')
     ax.set_xticks(range(len(solver_names)))
-    ax.set_xticklabels(solver_names, rotation=30, ha='right')
+    ax.set_xticklabels([solver_label(s) for s in solver_names], rotation=30, ha='right')
     ax.set_ylabel(_FIELD_LABELS.get(field, field))
     # ax.set_title(_FIELD_TITLES.get(field, f'Distribution of {field}'))
     ax.grid(True, axis='y', which='both', alpha=0.3)

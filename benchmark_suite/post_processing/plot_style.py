@@ -5,6 +5,21 @@ import yaml
 
 DEFAULT_CONFIG_PATH = Path(__file__).parent / "plot_style.yaml"
 
+# name of a solver in legends and tick labels, shared by the thesis figures of the randomized
+# OCP-QP benchmark (generate_thesis_figures.py) and of the DAOCP MPC examples
+# (daocp_ocps/plot_boxplots.py); solvers not listed keep their log name
+SOLVER_LABELS = {
+    'fatrop': 'Fatrop', 'fatrop-qp': 'Fatrop-QP', 'fatrop-qp-fast': 'Fatrop-QP-fast',
+    'hpipm-speed': 'HPIPM-Speed', 'hpipm-balance': 'HPIPM-Balance', 'hpipm-robust': 'HPIPM-Robust',
+    'daocp': 'DAOCP', 'piqp': 'PIQP', 'proxqp': 'ProxQP', 'osqp': 'OSQP',
+    'ipopt': 'IPOPT', 'ipopt-accurate': 'IPOPT-accurate', 'clarabel': 'Clarabel', 'qpoases': 'qpOASES',
+}
+
+
+def solver_label(name):
+    """The display name of a solver (SOLVER_LABELS), e.g. 'fatrop-qp' -> 'Fatrop-QP'."""
+    return SOLVER_LABELS.get(name, name)
+
 
 def load_style_config(path=DEFAULT_CONFIG_PATH):
     with open(path) as f:
@@ -127,7 +142,8 @@ def line_kwargs(style, index=0, nb_markers=10):
 
 def get_legend_elements(solver_names, **kwargs):
     """Return a legend for the given solver_names, using the same color/style
-    logic as get_solver_styles() and the same config as plot_style.py.
+    logic as get_solver_styles() and the same config as plot_style.py. The entries
+    are labeled with solver_label().
     """
     from matplotlib.lines import Line2D
 
@@ -146,5 +162,5 @@ def get_legend_elements(solver_names, **kwargs):
         if 'partial' in name:
             name = name.replace('-partial', '')
         
-        legend_elements.append(Line2D([0], [0], label=name, **kwargs))
+        legend_elements.append(Line2D([0], [0], label=solver_label(name), **kwargs))
     return legend_elements

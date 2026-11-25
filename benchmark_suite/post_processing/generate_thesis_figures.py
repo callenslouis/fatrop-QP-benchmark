@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
     
 from benchmark_suite.post_processing.time_profile import plot_time_profile_from_df
 from benchmark_suite.post_processing.iter_profile import plot_iter_profile_from_df
-from benchmark_suite.post_processing.plot_style import get_legend_elements, get_solver_styles, load_style_config
+from benchmark_suite.post_processing.plot_style import get_legend_elements, get_solver_styles, load_style_config, solver_label
 
 # thesis-specific style: only fatrop / fatrop-qp in color, other solvers gray with markers
 STYLE_CONFIG = load_style_config(Path(__file__).parent / "plot_style_thesis.yaml")
@@ -172,7 +172,7 @@ def plot_compare_fatrop_and_fatrop_qp(df, folder, mode, variants=FATROP_QP_VARIA
             clipped = np.clip(values, *x_lim)
             # light fill + outline: overlapping bars stay readable
             ax.hist(clipped, bins=bins, color=color, alpha=0.3, linewidth=0)
-            ax.hist(clipped, bins=bins, histtype='step', color=color, linewidth=0.8, label=variant)
+            ax.hist(clipped, bins=bins, histtype='step', color=color, linewidth=0.8, label=solver_label(variant))
         ax.axvline(0, color='black', linewidth=0.6)
         ax.set_xlim(bins[0], bins[-1])
         ax.set_xlabel(xlabel)
