@@ -142,7 +142,9 @@ MPC_WARM_START_OPTS = {name: {'lam0_min': 1.0e-3, 't0_min': 1.0e-3}
 # max_iter = 500 at 157 atlas steps. The randomized QPs of SolverSuite do not show this
 # (median errors 3e-5 / 3e-6), so solver_meta.yaml is left unchanged. Here both use the
 # absolute tolerance of the other solvers (tol = 1e-4) without a relative term, and OSQP
-# its own default iteration limit.
+# its own default iteration limit. The thesis results (run 2026_11_25_100542_17) use these
+# overrides: ProxQP median relative errors 0.6 / 0.55 / 4.8 / 0.21 % on the four scenarios,
+# OSQP at max_iter = 4000 on 177 of 299 warm atlas steps.
 MPC_SOLVER_OPTS = {
     'proxqp': {'eps_abs': 1.0e-4, 'eps_rel': 0.0},
     'osqp': {'eps_abs': 1.0e-4, 'eps_rel': 0.0, 'max_iter': 4000},

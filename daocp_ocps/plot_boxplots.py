@@ -6,6 +6,9 @@ Output (default folder daocp_ocps/output-thesis, fixed file names so that the
   table_dimensions.tex      LaTeX tabular: problem dimensions
   table_timing.tex          LaTeX tabular: per problem and solver the median
                             t_algorithm [ms] and median number of iterations
+  table_relative.tex        LaTeX tabular: median per-step relative difference (%)
+                            of Fatrop-QP and Fatrop-QP-fast w.r.t. Fatrop in
+                            t_algorithm and number of iterations
   time_vs_step_<problem>    t_algorithm per MPC step, one line per solver of
                             --time-solvers (no legend: see legend)
   legend                    the solver legend of the time_vs_step figures, one
@@ -15,8 +18,12 @@ Output (default folder daocp_ocps/output-thesis, fixed file names so that the
   boxplots_all              the boxplots of all problems in one figure: one
                             panel per problem stacked, vertical boxes, solvers
                             in table order
-Figures are saved as .pdf (vector, for LaTeX) and .png. The tables are also
-printed, ready to be copied (they need booktabs).
+Figures are saved as .pdf (vector, for LaTeX) and .png. The tables hold only the
+tabular (and \\tabcolsep where the thesis sets it), in the format of the thesis
+(results_qp.tex): the thesis \\input's them inside its own table environments,
+which keep the caption and label (they need booktabs). The numbers the captions
+quote (failed steps, inaccurate solvers, ...) are written as "caption facts" in
+the comments on top of each file, and the tables are also printed.
 
 Style: the thesis style of the benchmark suite, i.e. the solver colors, line
 styles and markers of benchmark_suite/post_processing/plot_style_thesis.yaml and
@@ -33,9 +40,8 @@ it was solved in every run. Logs of a single run are used as they are.
 
 Statistics: by default only the warm-started MPC steps (all steps but the cold
 first one) that the solver solved successfully. Steps without a successful
-solve are left out of the medians and boxplots, the tables mark the solvers
-concerned with a dagger and list the counts in a footnote, and the
-time_vs_step lines have a gap there.
+solve are left out of the medians and boxplots (their counts are caption facts
+of table_timing.tex), and the time_vs_step lines have a gap there.
 
 Input: log CSVs, or the archive run_<stamp>.tar.gz of a run (its combined log,
 else its per-scenario logs, are read from it directly). Default: the latest run,
@@ -112,11 +118,37 @@ SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'hpipm-balanc
 # apart; the tables and boxplots show all SOLVERS): the Fatrop variants, the fastest HPIPM mode,
 # the fastest solver (DAOCP), the best general-purpose QP solver (PIQP) and the NLP solver IPOPT
 TIME_SOLVERS = ['fatrop', 'fatrop-qp', 'fatrop-qp-fast', 'hpipm-speed', 'daocp', 'piqp', 'ipopt']
-# label of a solver in the tables and figures (default: its name, as in the thesis legends)
-LABELS = {}
+# label of a solver in the tables and figures: shared with the randomized OCP-QP benchmark
+# (edit them in benchmark_suite/post_processing/plot_style.py)
+LABELS = plot_style.SOLVER_LABELS
 TIME_LABEL = r'$t_\mathrm{solve}$ [ms]'  # the absolute time axis of the QP-benchmark profiles
-# column separation of the tables (LaTeX default 6pt): with 4pt both fit the 120mm text width
+
+# Tables, in the format of the thesis (results_qp.tex), which \input's them inside its own
+# table environments (caption and label stay in the thesis)
+# ---------------------------------------------------------------------------
+# name of a problem in the tables: (first line, second line) of the two-row column-group
+# header of the timing and relative tables; joined by a space in the dimensions table
+TABLE_NAMES = {
+    'atlas': ('Atlas', 'stabilization'),
+    'quadruped_arm': ('Quadruped', 'with arm'),
+    'quadrotor': ('Figure-8', 'quadcopter'),
+    'quadrotor_challenging': ('Challenging', 'quadcopter'),
+    'quadrotor_daocp_worst': ('Infeasible', 'quadcopter'),
+}
+TABLE_TIME_HEADER = r'$t_\mathrm{solve}$'  # unit (ms) in the caption of the timing table
+TIMING_ITER_HEADER = r'\# it.'
+RELATIVE_ITER_HEADER = r'\# it.'
+# column separation (LaTeX default 6pt), per table as in the thesis; None keeps the default
 TABCOLSEP = r'\setlength{\tabcolsep}{4pt}'
+TABCOLSEP_DIMENSIONS = TABCOLSEP
+TABCOLSEP_TIMING = None
+TABCOLSEP_RELATIVE = TABCOLSEP
+# relative table: the QP variants against their baseline
+RELATIVE_BASE = 'fatrop'
+RELATIVE_VARIANTS = ['fatrop-qp', 'fatrop-qp-fast']
+# caption facts: a solver is reported as inaccurate on a problem if its median relative
+# error with respect to the reference solution (rel_err_norm) exceeds this
+INACCURATE_MEDIAN = 1e-3
 
 # ---------------------------------------------------------------------------
 # Document dimensions and figure style: as in generate_thesis_figures.py (keep in sync;
@@ -296,71 +328,166 @@ def fmt_iter(n):
     return '--' if not np.isfinite(n) else f"{n:.1f}".rstrip('0').rstrip('.')
 
 
+def fmt_rel(pct):
+    """Relative difference in %, one decimal, with a typographic minus: $-$33.1, 0.0, 5.2."""
+    if not np.isfinite(pct):
+        return '--'
+    text = f"{pct:.1f}"
+    if text in ('-0.0', '0.0'):
+        return '0.0'
+    return '$-$' + text[1:] if text.startswith('-') else text
+
+
+def table_name(scenario):
+    """(first line, second line) of a problem's name in the tables."""
+    lines = TABLE_NAMES.get(scenario, (PROBLEMS[scenario][0],))
+    return ('',) * (2 - len(lines)) + tuple(lines)
+
+
+def table_preamble(what, source, tabcolsep, facts=()):
+    """The comment lines on top of a table file (what it is, where it comes from, the caption
+    facts) and the optional \\tabcolsep."""
+    lines = [f"% {what}",
+             f"% generated by daocp_ocps/plot_boxplots.py from {source}",
+             r"% \input inside a table environment of the thesis (caption and label stay there); needs booktabs"]
+    if facts:
+        lines += ['% caption facts:'] + [f"%   {f}" for f in facts]
+    if tabcolsep:
+        lines.append(tabcolsep + r'  % local to the table environment')
+    return lines
+
+
+def group_header(scenarios, last_line_label):
+    """The two header rows with the problem names over two columns each, the cmidrules and the
+    row of the column labels (timing and relative tables)."""
+    names = [table_name(sc) for sc in scenarios]
+    first = ' & '.join([''] + [rf'\multicolumn{{2}}{{c}}{{{tex_escape(n[0])}}}' if n[0] else ''
+                               for n in names]) + r' \\'
+    second = ' & '.join(['Solver'] + [rf'\multicolumn{{2}}{{c}}{{{tex_escape(n[1])}}}' for n in names]) + r' \\'
+    rules = ' '.join(rf'\cmidrule(lr){{{2 + 2 * i}-{3 + 2 * i}}}' for i in range(len(scenarios)))
+    labels = ' & '.join([''] + list(last_line_label) * len(scenarios)) + r' \\'
+    return ([first] if any(n[0] for n in names) else []) + [second, rules, labels]
+
+
 def dimension_table(df, scenarios, source):
     """Problem dimensions (from the logged stage dimensions; the problems have stage-
-    invariant n_x, n_u)."""
-    rows = []
+    invariant n_x, n_u): K, n_x, n_u, the total number of dynamics constraints N_f = K n_x,
+    the total numbers of equality (incl. the initial state) and inequality constraint rows
+    N_eq, N_ineq (capital N: totals over the horizon; lower-case n is per stage in the
+    thesis), and the number of MPC steps."""
+    rows, facts = [], []
     for sc in scenarios:
         d = df[df['scenario'] == sc]
         r = d.iloc[0]
         N, nx, nu = int(r['N']), int(r['max_nx']), int(r['max_nu'])
         assert int(r['total_nx']) == (N + 1) * nx and int(r['total_nu']) == N * nu, \
             f"{sc}: stage-varying dimensions, the table assumes constant n_x, n_u"
-        rows.append([tex_escape(PROBLEMS[sc][0]), N, nx, nu, int(r['total_nx'] + r['total_nu']), N * nx,
-                     int(r['total_ng_eq']), int(r['total_ng_ineq']), d['mpc_step'].nunique(), PROBLEMS[sc][1]])
-    head = ['Problem', '$K$', '$n_x$', '$n_u$', header_cell('Vari-', 'ables'), header_cell('Dyna-', 'mics'),
-            header_cell('Equal-', 'ities$^a$'), header_cell('Inequal-', 'ities$^b$'),
-            header_cell('MPC', 'steps'), 'Loop']
-    lines = [f"% Problem dimensions of the DAOCP MPC benchmark ({source}); needs booktabs",
-             TABCOLSEP + r'  % local to the table environment',
-             r'\begin{tabular}{@{}lrrrrrrrrl@{}}', r'\toprule', ' & '.join(head) + r' \\', r'\midrule']
+        rows.append([tex_escape(' '.join(n for n in table_name(sc) if n)), N, nx, nu, N * nx,
+                     int(r['total_ng_eq']), int(r['total_ng_ineq']), d['mpc_step'].nunique()])
+        facts.append(f"{sc}: {PROBLEMS[sc][1]} loop, {int(r['total_nx'] + r['total_nu'])} variables")
+    head = ['Problem', '$K$', '$n_x$', '$n_u$', '$N_f$', r'$N_\mathrm{eq}$', r'$N_\mathrm{ineq}$',
+            header_cell('MPC', 'steps')]
+    lines = table_preamble("Problem dimensions of the MPC examples (DAOCP benchmark)", source,
+                           TABCOLSEP_DIMENSIONS, facts)
+    lines += [r'\begin{tabular}{@{}l' + 'r' * (len(head) - 1) + '@{}}', r'\toprule',
+              ' & '.join(head) + r' \\', r'\midrule']
     lines += [' & '.join(str(v) for v in row) + r' \\' for row in rows]
-    lines += [r'\bottomrule', r'\end{tabular}',
-              r'% footnote (below the tabular):',
-              r'{\footnotesize $^a$ Including $x_0 = \bar x_t$. \quad $^b$ One row per bounded entry '
-              r'(two-sided bounds count once).}']
+    lines += [r'\bottomrule', r'\end{tabular}']
     return '\n'.join(lines)
+
+
+def accuracy_of(df, scenario, solver, include_cold):
+    """Median relative error w.r.t. the reference solution and the number of steps above 1 %
+    (all counted steps, solved or not); None if the log has no accuracy data."""
+    g = steps_of(df, scenario, solver, include_cold)
+    if 'rel_err_norm' not in g or g['rel_err_norm'].isna().all():
+        return None
+    err = pd.to_numeric(g['rel_err_norm'], errors='coerce')
+    return float(err.median()), int((err > 1e-2).sum()), len(g)
 
 
 def timing_table(df, scenarios, solvers, include_cold, source, n_runs=1, run_average='mean'):
     """Median t_algorithm [ms] and median number of iterations per problem and solver; the
-    fastest median time per problem in bold. df: per-step averages over n_runs runs."""
+    fastest median time per problem in bold. df: per-step averages over n_runs runs. Steps
+    without a successful solve are left out; their counts (and the inaccurate solvers) are
+    written as caption facts in the comments."""
     stats = {(sc, s): stats_of(df, sc, s, include_cold) for sc in scenarios for s in solvers}
     fastest = {sc: min((stats[sc, s]['t_median'] for s in solvers if np.isfinite(stats[sc, s]['t_median'])),
                        default=math.nan) for sc in scenarios}
     steps = 'all' if include_cold else 'warm-started'
     runs = f"; per MPC step the {run_average} over {n_runs} runs" if n_runs > 1 else ""
-    lines = [f"% Median t_algorithm [ms] and median number of iterations over the {steps} MPC steps "
-             f"solved successfully{runs} ({source}); needs booktabs",
-             TABCOLSEP + r'  % local to the table environment',
-             r'\begin{tabular}{@{}l' + 'rr' * len(scenarios) + '@{}}', r'\toprule',
-             ' & '.join(['Solver'] + [rf'\multicolumn{{2}}{{c}}{{{tex_escape(PROBLEMS[sc][0])}}}'
-                                      for sc in scenarios]) + r' \\',
-             ' '.join(rf'\cmidrule(lr){{{2 + 2 * i}-{3 + 2 * i}}}' for i in range(len(scenarios))),
-             ' & '.join([''] + [r'$t$ [ms]', 'iter.'] * len(scenarios)) + r' \\', r'\midrule']
-    failures = []
+    facts = [f"medians over the {steps} MPC steps solved successfully{' in every run' if n_runs > 1 else ''}"
+             f"{runs}; fastest median time in bold",
+             'counted steps: ' + ', '.join(f"{sc} {stats[sc, solvers[0]]['n']}" for sc in scenarios)]
+    body = []
     for s in solvers:
         if all(stats[sc, s]['n'] == 0 for sc in scenarios):
             continue  # not in the log
-        failed = [sc for sc in scenarios if stats[sc, s]['n_fail']]
-        cells = [tex_escape(label(s)) + (r'$^\dagger$' if failed else '')]
+        cells = [tex_escape(label(s))]
         for sc in scenarios:
             st = stats[sc, s]
             t = fmt_time(st['t_median'])
             if np.isfinite(st['t_median']) and st['t_median'] == fastest[sc]:
                 t = rf'\textbf{{{t}}}'
             cells += [t, fmt_iter(st['iter_median'])]
-        lines.append(' & '.join(cells) + r' \\')
-        failures += [f"{tex_escape(label(s))} {stats[sc, s]['n_fail']}/{stats[sc, s]['n']} "
-                     f"({tex_escape(PROBLEMS[sc][0])})" for sc in failed]
-    lines += [r'\bottomrule', r'\end{tabular}']
-    note = rf"Medians over the {steps} MPC steps that were solved successfully; fastest median time in bold."
-    if n_runs > 1:
-        note = (rf"The time of every MPC step is the {run_average} over {n_runs} runs. Medians over the "
-                rf"{steps} MPC steps that were solved successfully in every run; fastest median time in bold.")
-    if failures:
-        note += r' $^\dagger$ Steps without a successful solve (left out): ' + ', '.join(failures) + '.'
-    lines += [r'% footnote (below the tabular):', r'{\footnotesize ' + note + '}']
+            if st['n_fail']:
+                every = steps_of(df, sc, s, include_cold=True)
+                facts.append(f"{label(s)} failed on {st['n_fail']}/{st['n']} {steps} steps of {sc} "
+                             f"({int((~every['success']).sum())}/{len(every)} of all steps), left out")
+            acc = accuracy_of(df, sc, s, include_cold)
+            if acc and acc[0] > INACCURATE_MEDIAN:
+                facts.append(f"{label(s)} on {sc}: median relative error {100 * acc[0]:.2g} %, "
+                             f"{acc[1]}/{acc[2]} steps above 1 %")
+        body.append(' & '.join(cells) + r' \\')
+    lines = table_preamble("Median t_solve [ms] and median number of iterations per MPC step", source,
+                           TABCOLSEP_TIMING, facts)
+    lines += [r'\begin{tabular}{@{}l' + 'rr' * len(scenarios) + '@{}}', r'\toprule']
+    lines += group_header(scenarios, [TABLE_TIME_HEADER, TIMING_ITER_HEADER]) + [r'\midrule']
+    lines += body + [r'\bottomrule', r'\end{tabular}']
+    return '\n'.join(lines)
+
+
+def relative_differences(df, scenario, base, variant, include_cold):
+    """Median over the counted steps solved by both of the per-step relative difference (%) of
+    variant w.r.t. base in t_algorithm and in the number of iterations; also the number of
+    steps used and counted."""
+    b = steps_of(df, scenario, base, include_cold).set_index('mpc_step')
+    v = steps_of(df, scenario, variant, include_cold).set_index('mpc_step')
+    both = b[['t_algorithm', 'nb_iter', 'success']].join(v[['t_algorithm', 'nb_iter', 'success']],
+                                                          how='inner', lsuffix='_b', rsuffix='_v')
+    n = len(both)
+    both = both[both['success_b'] & both['success_v']]
+    rel_t = 100 * (both['t_algorithm_v'] / both['t_algorithm_b'] - 1)
+    it_b = both['nb_iter_b'].astype(float)
+    rel_it = 100 * (both['nb_iter_v'].astype(float) / it_b.where(it_b > 0) - 1)
+    return float(rel_t.median()), float(rel_it.median()), len(both), n
+
+
+def relative_table(df, scenarios, include_cold, source, n_runs=1, run_average='mean'):
+    """Median per-step relative difference (%) of the QP variants w.r.t. Fatrop in t_algorithm
+    and number of iterations; negative values favor the variant."""
+    variants = [s for s in RELATIVE_VARIANTS if s in set(df['solver'])]
+    steps = 'all' if include_cold else 'warm-started'
+    runs = f"; t per MPC step the {run_average} over {n_runs} runs" if n_runs > 1 else ""
+    facts = [f"median over the {steps} MPC steps solved by both of 100 (x_variant / x_{RELATIVE_BASE} - 1)"
+             f"{runs}"]
+    body = []
+    for s in variants:
+        cells = [tex_escape(label(s))]
+        for sc in scenarios:
+            rel_t, rel_it, used, n = relative_differences(df, sc, RELATIVE_BASE, s, include_cold)
+            cells += [fmt_rel(rel_t), fmt_rel(rel_it)]
+            if used < n:
+                facts.append(f"{label(s)} vs {RELATIVE_BASE} on {sc}: {n - used}/{n} steps left out "
+                             f"(not solved by both)")
+        body.append(' & '.join(cells) + r' \\')
+    if len(facts) == 1:
+        facts.append(f"{', '.join([RELATIVE_BASE] + variants)} solved every {steps} MPC step successfully")
+    lines = table_preamble(f"Relative difference (%) of {', '.join(variants)} w.r.t. {RELATIVE_BASE}", source,
+                           TABCOLSEP_RELATIVE, facts)
+    lines += [r'\begin{tabular}{@{}l' + 'rr' * len(scenarios) + '@{}}', r'\toprule']
+    lines += group_header(scenarios, [TABLE_TIME_HEADER, RELATIVE_ITER_HEADER]) + [r'\midrule']
+    lines += body + [r'\bottomrule', r'\end{tabular}']
     return '\n'.join(lines)
 
 
@@ -555,8 +682,7 @@ def draw_boxes(ax, rows, pos, styles, vertical=False):
 
 def plot_boxplot(df, scenario, solvers, include_cold, out_dir):
     """Boxplot of t_algorithm per solver (successful steps), sorted by median time, fastest
-    on top (ties keep the order of `solvers`); a dagger marks solvers with failed (left out)
-    steps."""
+    on top (ties keep the order of `solvers`); steps without a successful solve are left out."""
     styles = plot_style.get_solver_styles(solvers, config=STYLE_CONFIG)
     rows = []
     for s in solvers:
@@ -569,7 +695,7 @@ def plot_boxplot(df, scenario, solvers, include_cold, out_dir):
     pos = np.arange(len(rows))[::-1]  # fastest on top
     draw_boxes(ax, rows, pos, styles)
     ax.set_yticks(pos)
-    ax.set_yticklabels([label(s) + (r'$^\dagger$' if st['n_fail'] else '') for s, st in rows])
+    ax.set_yticklabels([label(s) for s, _ in rows])
     ax.tick_params(axis='y', length=0)
     ax.set_ylim(-0.6, len(rows) - 0.4)
     ax.set_xlabel(TIME_LABEL)
@@ -579,8 +705,8 @@ def plot_boxplot(df, scenario, solvers, include_cold, out_dir):
 def plot_boxplots_combined(df, scenarios, solvers, include_cold, out_dir):
     """The boxplots of all problems in one figure (boxplots_all): one full-width panel per
     problem, stacked, with vertical boxes and its own log time axis; the solvers in `solvers`
-    order (the order of the timing table), named once below the bottom panel. A dagger above
-    a box marks a solver with failed (left out) steps on that problem."""
+    order (the order of the timing table), named once below the bottom panel. Steps without a
+    successful solve are left out."""
     styles = plot_style.get_solver_styles(solvers, config=STYLE_CONFIG)
     stats = {sc: {s: stats_of(df, sc, s, include_cold) for s in solvers} for sc in scenarios}
     drawn = [s for s in solvers if any(len(stats[sc][s]['t']) for sc in scenarios)]
@@ -590,10 +716,6 @@ def plot_boxplots_combined(df, scenarios, solvers, include_cold, out_dir):
     for ax, sc in zip(axes[:, 0], scenarios):
         rows = [(s, stats[sc][s]) for s in drawn if len(stats[sc][s]['t'])]
         draw_boxes(ax, rows, [x[s] for s, _ in rows], styles, vertical=True)
-        for s, st in rows:
-            if st['n_fail']:
-                ax.annotate(r'$\dagger$', (x[s], st['t'].max()), xytext=(0, 1), textcoords='offset points',
-                            va='bottom', ha='center', annotation_clip=False)
         ax.set_title(tex_escape(PROBLEMS[sc][0]), loc='left', pad=2)
         ax.set_ylabel(TIME_LABEL)
         ax.tick_params(axis='x', length=0)
@@ -607,16 +729,15 @@ def plot_boxplots_combined(df, scenarios, solvers, include_cold, out_dir):
 
 def legend_elements(solvers):
     """Legend entries in the thesis style (as generate_thesis_figures.create_legend_figure)."""
-    elements = plot_style.get_legend_elements(solvers, style_config=STYLE_CONFIG)
-    for element, s in zip(elements, solvers):
-        element.set_label(label(s))
+    elements = plot_style.get_legend_elements(solvers, style_config=STYLE_CONFIG)  # labeled with LABELS
     scale_lines(elements)
     return elements
 
 
 # ---------------------------------------------------------------------------
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def make_parser(description=__doc__):
+    """The command line options (also used by generate_thesis_output.py)."""
+    ap = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('logs', nargs='*', type=Path,
                     help="log CSV(s) or run archive(s) run_<stamp>.tar.gz of run_daocp_benchmark "
                          "(default: the latest run, as combined_*.csv or archive)")
@@ -633,8 +754,11 @@ def main(argv=None):
                     help="how the repeated runs are averaged per MPC step (default: mean, as the DAOCP paper)")
     ap.add_argument('--out-dir', type=Path, default=OUT_DIR)
     ap.add_argument('--no-usetex', action='store_true', help="matplotlib text instead of LaTeX (no TeX install)")
-    args = ap.parse_args(argv)
+    return ap
 
+
+def prepare(args):
+    """Load the log(s) of args; returns dict(df, n_runs, source, scenarios, solvers, time_solvers)."""
     with contextlib.ExitStack() as stack:
         paths, source = resolve_logs(args.logs or [default_input()], stack)
         df, n_runs = load(paths, args.run_average)
@@ -650,26 +774,52 @@ def main(argv=None):
     solvers = [s for s in solvers if s not in missing]
     time_solvers = solvers if args.time_solvers == ['all'] else \
         [s for s in (short_name(s) for s in args.time_solvers) if s in solvers]
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     runs = f"{n_runs} runs, {args.run_average} per MPC step" if n_runs > 1 else "1 run"
     print(f"Log: {source} ({runs})\nProblems: {scenarios}\nSolvers: {solvers}\n"
           f"Solvers of the time_vs_step figures: {time_solvers}\n")
+    return dict(df=df, n_runs=n_runs, source=source, scenarios=scenarios, solvers=solvers,
+                time_solvers=time_solvers)
 
-    for name, table in [('table_dimensions', dimension_table(df, scenarios, source)),
-                        ('table_timing', timing_table(df, scenarios, solvers, args.include_cold, source,
-                                                      n_runs, args.run_average))]:
-        path = args.out_dir / f'{name}.tex'
+
+def write_tables(ctx, args, out_dir=None):
+    """table_dimensions.tex, table_timing.tex and table_relative.tex in out_dir (default
+    args.out_dir)."""
+    df, scenarios, solvers = ctx['df'], ctx['scenarios'], ctx['solvers']
+    out_dir = out_dir or args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, table in [('table_dimensions', dimension_table(df, scenarios, ctx['source'])),
+                        ('table_timing', timing_table(df, scenarios, solvers, args.include_cold, ctx['source'],
+                                                      ctx['n_runs'], args.run_average)),
+                        ('table_relative', relative_table(df, scenarios, args.include_cold, ctx['source'],
+                                                          ctx['n_runs'], args.run_average))]:
+        path = out_dir / f'{name}.tex'
         path.write_text(table + '\n')
         print(f"===== {path} =====\n{table}\n")
 
+
+def write_figures(ctx, args, out_dir=None):
+    """The figures of one problem each, boxplots_all and the legend in out_dir (default args.out_dir)."""
+    df, scenarios, solvers, time_solvers = ctx['df'], ctx['scenarios'], ctx['solvers'], ctx['time_solvers']
+    out_dir = out_dir or args.out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
     latexify(usetex=not args.no_usetex)
     print("Figures:")
     for sc in scenarios:
-        plot_time_vs_step(df, sc, time_solvers, args.out_dir)
-        plot_boxplot(df, sc, solvers, args.include_cold, args.out_dir)
-    plot_boxplots_combined(df, scenarios, solvers, args.include_cold, args.out_dir)
-    plot_legend(df, scenarios, time_solvers, args.out_dir)
+        plot_time_vs_step(df, sc, time_solvers, out_dir)
+        plot_boxplot(df, sc, solvers, args.include_cold, out_dir)
+    plot_boxplots_combined(df, scenarios, solvers, args.include_cold, out_dir)
+    plot_legend(df, scenarios, time_solvers, out_dir)
 
+
+def write_outputs(ctx, args):
+    """The tables and the figures of one problem each (and boxplots_all, legend) in args.out_dir."""
+    write_tables(ctx, args)
+    write_figures(ctx, args)
+
+
+def main(argv=None):
+    args = make_parser().parse_args(argv)
+    write_outputs(prepare(args), args)
 
 if __name__ == '__main__':
     main()
