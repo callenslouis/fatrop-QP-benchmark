@@ -11,6 +11,8 @@ SILENT = True if nb_problems_per_worker > 10 else 0
 SILENT = True
 
 solver_names = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'fatrop-qp-fast', 'proxqp', 'osqp', 'piqp', 'daocp']
+# fatrop variants with the vectorized LU kernel (linsol_lu_fact_fast, patches/fatrop_fast_lu.md)
+solver_names += ['fatrop-fastlu', 'fatrop-qp-fastlu', 'fatrop-qp-fast-fastlu']
 add_hpipm_variants = True
 # 'zero' (cold, no initial guess) and/or 'warm' (perturbed reference solution)
 initial_guesses = ('zero', 'warm')

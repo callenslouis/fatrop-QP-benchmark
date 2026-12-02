@@ -6,6 +6,12 @@ casadi_interface_type:
   fatrop: 'qpsol'
   fatrop-qp: 'qpsol'
   fatrop-qp-fast: 'qpsol'
+  # *-fastlu: the same solver with the vectorized LU kernel (linsol_lu_fact_fast, see
+  # patches/fatrop_fast_lu.md); same iterates, only the run time differs
+  fatrop-opti-fastlu: 'opti'
+  fatrop-fastlu: 'qpsol'
+  fatrop-qp-fastlu: 'qpsol'
+  fatrop-qp-fast-fastlu: 'qpsol'
   hpipm-speed-none: 'acados'
   hpipm-speed-partial: 'acados'
   hpipm-speed-full: 'acados'
@@ -25,6 +31,10 @@ casadi_plugin_name:
   fatrop-opti: 'fatrop'
   fatrop-qp: 'fatrop'
   fatrop-qp-fast: 'fatrop'
+  fatrop-opti-fastlu: 'fatrop'
+  fatrop-fastlu: 'fatrop'
+  fatrop-qp-fastlu: 'fatrop'
+  fatrop-qp-fast-fastlu: 'fatrop'
   ipopt-accurate: 'ipopt'
   hpipm-speed-none: 'hpipm'
   hpipm-speed-partial: 'hpipm'
@@ -70,20 +80,28 @@ tol: &tol 1.0e-4
 tol_accurate: &tol_accurate 1.0e-9
 
 solver_opts:
-  fatrop: {'print_level':5, 'tol': *tol}
+  fatrop: &fatrop_opts {'print_level':5, 'tol': *tol}
   # constr_viol_tol: the QP algorithm's default primal-feasibility tolerance is 1e-8
-  fatrop-opti: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'qp':True, 'max_iter':500}
+  fatrop-opti: &fatrop_opti_opts {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'qp':True, 'max_iter':500}
   # fatrop-qp / fatrop-qp-fast need Fatrop with fatrop-qp-fast-path.patch (unknown
   # qp_* options make the solve fail). Both skip iterative refinement and the
   # least-squares equality-multiplier init (the patch defaults); they differ only in
   # how the path equalities are handled:
   # fatrop-qp: exact stagewise elimination (generalized Riccati, delta_c = 0), no polish
-  fatrop-qp: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True,
+  fatrop-qp: &fatrop_qp_opts {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True,
               'qp_delta_c_eq': 0.0, 'qp_polish': False}
   # fatrop-qp-fast: patch defaults, i.e. equalities regularized with delta_c = 1e-8 and
   # folded into the Hessian (standard Riccati), plus one exact polish iteration when
   # the converged residual exceeds 1e-2 * min(tol, constr_viol_tol)
-  fatrop-qp-fast: {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
+  fatrop-qp-fast: &fatrop_qp_fast_opts {'print_level':0, 'tol': *tol, 'constr_viol_tol': *tol, 'max_iter':500, 'qp':True, 'qp_reg_enabled':True}
+  # the fatrop variants above with the vectorized LU kernel (needs patches/fatrop_fast_lu*.patch;
+  # default linsol_lu_fact_fast = False is the reference kernel). Only the exact elimination of
+  # equality constraints uses the LU: fatrop, fatrop-opti, fatrop-qp every iteration,
+  # fatrop-qp-fast only in its polish iteration
+  fatrop-fastlu: {<<: *fatrop_opts, 'linsol_lu_fact_fast': True}
+  fatrop-opti-fastlu: {<<: *fatrop_opti_opts, 'linsol_lu_fact_fast': True}
+  fatrop-qp-fastlu: {<<: *fatrop_qp_opts, 'linsol_lu_fact_fast': True}
+  fatrop-qp-fast-fastlu: {<<: *fatrop_qp_fast_opts, 'linsol_lu_fact_fast': True}
   hpipm-speed-none: {'tolerance': *tol, 'max_iter':500}
   hpipm-speed-partial: {'tolerance': *tol, 'max_iter':500}
   hpipm-speed-full: {'tolerance': *tol, 'max_iter':500}
@@ -124,6 +142,10 @@ extra_casadi_opts:
   fatrop: {'structure_detection':'auto'}
   fatrop-qp: {'structure_detection':'auto'}
   fatrop-qp-fast: {'structure_detection':'auto'}
+  fatrop-opti-fastlu: {'structure_detection':'auto'}
+  fatrop-fastlu: {'structure_detection':'auto'}
+  fatrop-qp-fastlu: {'structure_detection':'auto'}
+  fatrop-qp-fast-fastlu: {'structure_detection':'auto'}
   daocp: {'structure_detection':'auto'}
   hpipm-speed: {'verbose':False}
   hpipm-balance: {'verbose':False}
@@ -251,6 +273,10 @@ warm_start_used:
   fatrop: 'primal'
   fatrop-qp: 'primal'
   fatrop-qp-fast: 'primal'
+  fatrop-opti-fastlu: 'primal'
+  fatrop-fastlu: 'primal'
+  fatrop-qp-fastlu: 'primal'
+  fatrop-qp-fast-fastlu: 'primal'
   osqp: 'primal+dual'
   qpoases: 'primal+dual'
   proxqp: 'primal+dual'
