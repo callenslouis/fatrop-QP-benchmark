@@ -176,6 +176,8 @@ BOX_EXTRA_PT = 30.0
 # boxplots_all (all problems in one figure): BOX_PANEL_PT per problem + this for the solver names
 BOX_PANEL_PT = 72.0
 BOX_COMBINED_EXTRA_PT = 45.0
+# horizontal boxplots: labeled time-axis ticks per decade (1, 2, 5: 1, 2, 5, 10, 20, 50, ...)
+BOX_TICK_SUBS = (1.0, 2.0, 5.0)
 
 
 def latexify(usetex=True):
@@ -325,7 +327,8 @@ def fmt_time(t_ms):
 
 
 def fmt_iter(n):
-    return '--' if not np.isfinite(n) else f"{n:.1f}".rstrip('0').rstrip('.')
+    # return '--' if not np.isfinite(n) else f"{n:.0f}".rstrip('0').rstrip('.')
+    return '--' if not np.isfinite(n) else f"{n:.0f}"
 
 
 def fmt_rel(pct):
@@ -494,9 +497,10 @@ def relative_table(df, scenarios, include_cold, source, n_runs=1, run_average='m
 # ---------------------------------------------------------------------------
 # Figures
 # ---------------------------------------------------------------------------
-def log_axis(axis):
-    """Log axis with plain tick labels (0.1, 1, 10) and unlabeled minor ticks."""
-    axis.set_major_locator(LogLocator(base=10))
+def log_axis(axis, subs=(1.0,)):
+    """Log axis with plain tick labels (0.1, 1, 10) and unlabeled minor ticks; subs: the
+    labeled ticks per decade (e.g. (1, 2, 5) for 1, 2, 5, 10, 20, 50, ...)."""
+    axis.set_major_locator(LogLocator(base=10, subs=subs))
     axis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     axis.set_minor_formatter(NullFormatter())
 
@@ -673,7 +677,9 @@ def draw_boxes(ax, rows, pos, styles, vertical=False):
         bp['fliers'][i].set_markeredgecolor(color)
     time_axis = 'y' if vertical else 'x'
     ax.set_yscale('log') if vertical else ax.set_xscale('log')
-    log_axis(ax.yaxis if vertical else ax.xaxis)
+    # horizontal: labeled ticks at 1, 2 and 5 times a power of 10 (the decades alone are too
+    # few, e.g. atlas); vertical (short panels): the decades only
+    log_axis(ax.yaxis, subs=(1.0,)) if vertical else log_axis(ax.xaxis, subs=BOX_TICK_SUBS)
     ax.grid(True, axis=time_axis, which='major', alpha=0.3)
     # extra grid lines at the unlabelled minor ticks (2, 3, ..., 9 times a power of 10)
     ax.grid(True, axis=time_axis, which='minor', alpha=0.15)

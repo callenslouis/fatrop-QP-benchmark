@@ -329,6 +329,7 @@ if __name__ == "__main__":
     script_folder = Path(__file__).parent
     # log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_results_fast_new.csv"
     log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_latest.csv"
+    # log_path = script_folder / ".." / "logs" / "fatrop_qp_benchmark_fast_lu.csv"
     figure_path = script_folder / ".." / "output-thesis"
     figure_path.mkdir(exist_ok=True)
     
