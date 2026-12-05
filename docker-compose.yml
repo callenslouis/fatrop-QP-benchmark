@@ -25,7 +25,7 @@
 services:
   fatrop:
     image: ${IMAGE:-qp_benchmark_image:latest}
-    pull_policy: ${PULL_POLICY:-build}
+    pull_policy: ${PULL_POLICY:-never}
     build:
       context: .
       dockerfile: Dockerfile

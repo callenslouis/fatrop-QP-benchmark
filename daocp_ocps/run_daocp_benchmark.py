@@ -116,7 +116,9 @@ SAME_SOLUTION_RTOL = 1e-9
 
 # the solvers of run_parallel_benchmark.py (plus the hpipm-*-none variants)
 DEFAULT_SOLVERS = ['fatrop', 'ipopt', 'ipopt-accurate', 'fatrop-qp', 'fatrop-qp-fast',
-                   'proxqp', 'osqp', 'piqp', 'daocp']
+                   'proxqp', 'osqp', 'piqp', 'daocp',
+                   # the fatrop variants with the vectorized LU kernel (patches/fatrop_fast_lu.md)
+                   'fatrop-fastlu', 'fatrop-qp-fastlu', 'fatrop-qp-fast-fastlu']
 HPIPM_SOLVERS = ['hpipm-speed-none', 'hpipm-robust-none', 'hpipm-balance-none']
 REFERENCE_SOLVER = 'ipopt-accurate'
 # scenarios run by default: the DAOCP paper's quadrotor benchmark (quadrotor_agile.py) replaces

@@ -48,7 +48,12 @@ WORKDIR /solvers
 ### Get FATROP ###
 RUN git clone https://github.com/callenslouis/fatrop.git
 WORKDIR /solvers/fatrop
-RUN git checkout fatrop-qp-interfacing
+# branch fatrop-qp-interfacing-fast-lu, pinned: fatrop-qp-interfacing @ 67289864 + the vectorized
+# complete-pivoting LU kernel, selected at run time with the bool option linsol_lu_fact_fast
+# (default false = reference kernel, same results). The kernel file is compiled with -mavx2 -mfma
+# (cmake -DFATROP_LU_KERNEL_ARCH_FLAGS=... to change). Same code as patches/fatrop_fast_lu.patch +
+# patches/fatrop_fast_lu_option.patch, see patches/fatrop_fast_lu.md
+RUN git checkout 6b44a72500bccb13c6b479736283d06b5e532acc
 RUN mkdir /build
 WORKDIR /solvers/fatrop/build
 RUN cmake ..
