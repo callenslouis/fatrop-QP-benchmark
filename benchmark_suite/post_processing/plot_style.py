@@ -9,7 +9,7 @@ DEFAULT_CONFIG_PATH = Path(__file__).parent / "plot_style.yaml"
 # OCP-QP benchmark (generate_thesis_figures.py) and of the DAOCP MPC examples
 # (daocp_ocps/plot_boxplots.py); solvers not listed keep their log name
 SOLVER_LABELS = {
-    'fatrop': 'Fatrop', 'fatrop-qp': 'Fatrop-QP', 'fatrop-qp-fast': 'Fatrop-QP-fast',
+    'fatrop': 'Fatrop', 'fatrop-qp': 'Fatrop-QP', 'fatrop-qp-fast': 'Fatrop-QP-relaxed',
     'hpipm-speed': 'HPIPM-Speed', 'hpipm-balance': 'HPIPM-Balance', 'hpipm-robust': 'HPIPM-Robust',
     'daocp': 'DAOCP', 'piqp': 'PIQP', 'proxqp': 'ProxQP', 'osqp': 'OSQP',
     'ipopt': 'IPOPT', 'ipopt-accurate': 'IPOPT-accurate', 'clarabel': 'Clarabel', 'qpoases': 'qpOASES',
