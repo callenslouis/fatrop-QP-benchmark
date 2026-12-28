@@ -1,5 +1,5 @@
 From ee36aec6276cddd30cfa63fbe8f393fc335d5f68 Mon Sep 17 00:00:00 2001
-From: Louis Callens <louis.callens.lc@gmail.com>
+From: Louis Callens <louis.callens@kuleuven.be>
 Date: Thu, 8 Oct 2026 20:07:53 +0200
 Subject: [PATCH] qp: fast path for MehrotraQpAlgorithm (regularized
  equalities, no refinement, zero multiplier init) with accuracy safeguard
@@ -19,7 +19,6 @@ The inertia-correction escalation of delta_c now starts from qp_delta_c_eq.
 Previous behaviour: qp_delta_c_eq=0, qp_it_ref=true, qp_eq_mult_init=true, qp_polish=false.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_013K2747G6gjn7dpH4SRNPWo
 ---
  c_interface/src/OCPCInterface.cpp             | 13 ++++
  .../fatrop/ip_algorithm/ip_initializer.hpp    |  2 +

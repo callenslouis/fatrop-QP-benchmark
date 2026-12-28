@@ -1,2 +1,4 @@
 */.claude/*
 */output/*
+# robot models without a license, downloaded by daocp_ocps/fetch_robot_models.py
+/daocp_ocps/data/robots/

@@ -1,8 +1,8 @@
 """
 Download and convert the robot models behind the atlas and quadruped_arm
 problems, for the robot views of animate_solutions.py. Run once; the output
-(daocp_ocps/data/robots, about 1 MB) is meant to be committed, so the
-animations work offline.
+(daocp_ocps/data/robots, about 1 MB) is git-ignored and must not be committed
+(no license, see below).
 
 Source: ReLUQP.jl (github.com/RoboticExplorationLab/ReLUQP.jl, pinned to
 SOURCE_COMMIT), from which DAOCP's examples/data/{atlas,quadruped}.npz stem:
@@ -15,7 +15,8 @@ SOURCE_COMMIT), from which DAOCP's examples/data/{atlas,quadruped}.npz stem:
   - the quadruped's reference state x_ref (base quaternion, position, joint
     angles), u_ref and lam_ref, read from examples/quadruped_with_arm/
     quadruped_ref.jld2 (the Atlas reference is in DAOCP's atlas.npz already)
-The models keep the licenses of their sources (see those repositories).
+The models are not our work. ReLUQP.jl has no license file at this commit, so the
+terms for redistributing them are unclear (see daocp_ocps/data/README.md).
 
 Conversion: every mesh is reduced to at most --max-faces triangles by vertex
 clustering (matplotlib cannot render the original 2k-30k triangles per link
